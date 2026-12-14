@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文 | [复现清单 (REPRODUCIBILITY_MANIFEST.md)](REPRODUCIBILITY_MANIFEST.md)
 
-基于非结构三角网格、支持任意二维起伏地形的大地电磁（MT）反演软件，采用 $C^1$ Powell-Sabin 样条电导率参数化、混合阶 $P_2/P_4$ 有限元正演与完全多重网格嵌套 MG/Opt（FMG-Nested-MG/Opt）反演算法。
+基于非结构三角网格、支持二维起伏地形的大地电磁（MT）反演软件，采用 $C^1$ Powell-Sabin 样条电导率参数化、混合阶 $P_2/P_4$ 有限元正演与完全多重网格嵌套 MG/Opt（FMG-Nested-MG/Opt）反演算法。
 
 ## 目录与模块结构
 
@@ -21,7 +21,7 @@
   - `src/forward.cpp`、`src/forward_session.cpp`、`src/forward_gradients.cpp` 与 `include/inv2d/forward_internal.hpp`：正演库封装、保因子会话 `HP3DataSession` 管理及多参数化梯度接口。
   - `src/invert.cpp`、`src/invert_io.cpp`、`src/invert_policy.cpp`、`src/invert_postfit.cpp` 与 `include/inv2d/invert_detail.hpp`：单网格反演驱动、辅助线性代数与输出读写、正则化冷却/收敛停滞检测策略及约束后处理平滑模块（`inv2d/src/` 中其余实验/扩展参数化源码仅供单网格研究扩展，默认 `nested_mgopt 1` 的 Powell-Sabin GNCG 流程不会调用）。
 - `examples/`：论文全部 6 个基准算例（`m1_commemi2d1`、`m2_threeblock`、`m3_dipping`、`m4_continuous`、`m5_topography`、`coprod2`）的输入网格、观测数据、控制文件及统一运行脚本 `run_case.sh`，另含 M4 纯细消融控制文件 `m4_continuous/run_fine_only.ctl`、M5 平地表对照控制文件 `m5_topography/run_flat.ctl` 与内置 COPROD2 参考模型（`coprod2/reference_models/`）。
-- `scripts/`：结果自动校验与剖面绘图脚本（`check_run.py`）、Triangle/Gmsh 通用网格转换脚本（`convert_mesh_to_inv2d.py`）、原生 $C^1$ PS 样条与 P1 基准指标核对脚本（`compute_benchmark_metrics.py`）、二维地形正演核验脚本（含独立 SciPy $P_2$ TE+TM，`verify_topo_accuracy.py`）、M5 地形构建脚本（`build_and_verify_m5_topo.py`）、$P_4$ 积分对齐/PS 正则化/真实 C ABI 伴随内积核验脚本（`verify_quadrature_and_adjoint.py`）、非理想 R1-R4 扰动生成与运行脚本（`run_ood_perturbations.py`）、SimPEG 基准参考脚本（`run_simpeg_benchmarks.py`）、COPROD2 电导后处理脚本（`compute_coprod2_conductance.py`）及 Python 依赖清单（`requirements.txt`）。
+- `scripts/`：结果自动校验与剖面绘图脚本（`check_run.py`）、按键校验的离线 $L_2$/Huber RMS 与同网格 ROI 评分脚本（`score_common_working_points.py`）、Triangle/Gmsh 通用网格转换脚本（`convert_mesh_to_inv2d.py`）、原生 $C^1$ PS 样条与 P1 基准指标核对脚本（`compute_benchmark_metrics.py`）、二维地形正演核验脚本（含独立 SciPy $P_2$ TE+TM，`verify_topo_accuracy.py`）、M5 地形构建脚本（`build_and_verify_m5_topo.py`）、$P_4$ 积分对齐/PS 正则化/真实 C ABI 伴随内积核验脚本（`verify_quadrature_and_adjoint.py`）、非理想 R1-R4 扰动生成与运行脚本（`run_ood_perturbations.py`）、SimPEG 基准参考脚本（`run_simpeg_benchmarks.py`）、COPROD2 电导后处理脚本（`compute_coprod2_conductance.py`）及 Python 依赖清单（`requirements.txt`）。
 - `REPRODUCIBILITY_MANIFEST.md`：完整复现清单，含基准与电子补充材料表 S8 消融命令、内置参考模型校验和、第 5.1 节校验指标、电子补充材料表 S7 网格与扰动配方、SimPEG 基线环境及 COPROD2 单站 EDI 转换样例。
 
 ## 环境依赖与平台支持
@@ -35,7 +35,7 @@
 - **Python 3**：
   - 自动结果验收（不带 `--plot` 的 `scripts/check_run.py`）：仅需 Python 3 标准库。
   - 剖面绘图（`scripts/check_run.py --plot`）：`numpy`、`matplotlib`。
-  - 非理想扰动生成（`scripts/run_ood_perturbations.py`）与积分/伴随核验（`scripts/verify_quadrature_and_adjoint.py`）：仅需 `numpy`。
+  - 非理想扰动生成（`scripts/run_ood_perturbations.py`）、积分/伴随核验（`scripts/verify_quadrature_and_adjoint.py`）与纯数据拟合评分（不带 `--mesh`/`--simpeg-mesh` 的 `scripts/score_common_working_points.py`）：仅需 `numpy`（启用 ROI 粗糙度/RMSE 评分时额外需 `matplotlib`、`scipy`、`discretize`）。
   - COPROD2 电导后处理（`scripts/compute_coprod2_conductance.py`）：执行 `pip install -r scripts/requirements.txt`（`numpy>=2.0`、`scipy>=1.10`、`matplotlib>=3.7`、`discretize>=0.12`）。
   - 可选 SimPEG 参考运行（`scripts/run_simpeg_benchmarks.py`）：额外需 `simpeg>=0.25` 与 `pymatsolver>=0.4`。
   - 可选地形网格重生成与跨求解器精度核实（`scripts/build_and_verify_m5_topo.py`、`scripts/verify_topo_accuracy.py`）：额外需 `triangle`（直接运行仓库内全部 6 套基准算例无需安装）。
@@ -216,6 +216,11 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
   ```bash
   python3 scripts/run_simpeg_benchmarks.py --verify-meshes
   python3 scripts/run_simpeg_benchmarks.py --case m1_commemi2d1 --out-dir /tmp/simpeg_m1
+  ```
+- **按键校验离线 RMS 与 ROI 评分（`scripts/score_common_working_points.py`）**：
+  ```bash
+  python3 scripts/score_common_working_points.py --self-test
+  python3 scripts/score_common_working_points.py --obs examples/m1_commemi2d1/obs.dat --pred examples/m1_commemi2d1/out/predicted.dat --strict-order
   ```
 - **COPROD2 电导后处理（第 5.4 节 / 表 S10）**：
   ```bash

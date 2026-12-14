@@ -45,16 +45,17 @@ def read_mesh(path: pathlib.Path):
 
 
 def duffy_rule(n_1d: int):
+    """Duffy--Gauss--Legendre rule on the unit reference triangle (area = 0.5),
+    collapsing onto vertex 2 to match production C++ hp3_rule in inv2d/src/forward.cpp.
+    """
     xi, wi = leggauss(n_1d)
-    u = 0.5 * (xi + 1.0)
-    wu = 0.5 * wi
     pts, wts = [], []
     for i in range(n_1d):
         for j in range(n_1d):
-            r = u[i]
-            s = (1.0 - r) * u[j]
-            pts.append((1.0 - r - s, r, s))
-            wts.append(wu[i] * wu[j] * (1.0 - r))
+            u = 0.25 * (1.0 + xi[i]) * (1.0 + xi[j])
+            v = 0.25 * (1.0 + xi[i]) * (1.0 - xi[j])
+            pts.append((u, v, 1.0 - u - v))
+            wts.append(0.125 * (1.0 + xi[i]) * wi[i] * wi[j])
     return np.array(pts), np.array(wts)
 
 

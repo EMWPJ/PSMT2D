@@ -48,10 +48,12 @@ int mt2d_session_info(int* nfreq, int* nstat, int* nquad, int* nvert);
  *   Each frequency stores `6 * nstat` contiguous doubles in station-major order, with
  *   6 channels per station:
  *     [0] TE apparent resistivity (RHOXY, Ohm-m)
- *     [1] TE phase (PHSXY, degrees, exp(+i*omega*t))
+ *     [1] TE phase (PHSXY, degrees, raw exp(-i*omega*t) convention)
  *     [2] TM apparent resistivity (RHOYX, Ohm-m)
- *     [3] TM phase (PHSYX, degrees, exp(+i*omega*t))
+ *     [3] TM phase (PHSYX, degrees, raw exp(-i*omega*t) convention)
  *     [4..5] reserved channels (zero-padded / unused by TE/TM).
+ *   Note: external callers using the standard exp(+i*omega*t) MT phase convention
+ *   must negate both phase channels [1] and [3] (as in inv2d/src/forward_session.cpp).
  *   For single-frequency calls (`mt2d_session_jt`/`mt2d_session_jv`), `draw` has length `6 * nstat`.
  *   For full-survey calls (`mt2d_session_survey_*`), `draw` has length `6 * nstat * nfreq`
  *   (frequency-major blocks of `6 * nstat` doubles).
