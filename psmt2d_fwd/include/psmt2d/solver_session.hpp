@@ -169,7 +169,7 @@ class SolverSession {
   std::vector<FreqSnapshot> bank;
   std::vector<int> mode_te, mode_tm;
   bool keep_factors = false;
-  int freq_threads = 1;  // Frequency-level parallelism (PSMT2D_FREQ_THREADS)
+  int freq_threads = 1;  // Frequency-level parallelism (PSMT2D_FREQ_THREADS; defaults to auto <= 12)
 
   // Reusable adjoint/JVP nodal workspaces and lazy forward-field cache.
   std::vector<std::vector<Complex>> ws_lam0, ws_lam1, ws_r0, ws_r1;

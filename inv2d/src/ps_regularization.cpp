@@ -27,7 +27,7 @@ struct Parent {
  std::vector<int> node,position;
  Eigen::Matrix<double,9,Eigen::Dynamic> pull;
  std::vector<Patch> patch;
- M9 mass=M9::Zero(),smooth=M9::Zero();
+ M9 mass=M9::Zero(),smooth=M9::Zero(),smooth_y=M9::Zero(),smooth_z=M9::Zero();
  std::unique_ptr<M9> curvature;
  double diameter_squared=0;
 };
@@ -208,7 +208,11 @@ PSRegularization::PSRegularization(const Mesh&mesh,double length,double wy,doubl
    p.mass.noalias()+=scale*a.transpose()*weighted*a;
    d.unit_energy+=q.area*d.inv_l2*weighted(0,0);
   }else {p.mass.noalias()+=scale*a.transpose()*gram*a;d.unit_energy+=q.area*d.inv_l2;}
-  p.smooth.noalias()+=scale*(q.x.transpose()*gram3*q.x+q.z.transpose()*gram3*q.z);
+  const M9 sy_loc=scale*(q.x.transpose()*gram3*q.x);
+  const M9 sz_loc=scale*(q.z.transpose()*gram3*q.z);
+  p.smooth_y.noalias()+=sy_loc;
+  p.smooth_z.noalias()+=sz_loc;
+  p.smooth.noalias()+=sy_loc+sz_loc;
   // The PS polynomial is quadratic on each microtriangle, so its Hessian
   // is constant. Frobenius norm includes 2*d_xz^2 and is rotation invariant.
   if(build_curvature||cache_micro_hessians){const double sx=raw.ds[0],sz=raw.ds[1],tx=raw.dt[0],tz=raw.dt[1];
@@ -239,17 +243,30 @@ void PSRegularization::stabilized_hessian(ModelHessian&h)const{
  h=data_->stabilized;
 }
 void PSRegularization::weighted_hessian(ModelHessian& h, const std::vector<double>& tri_weights,
-                                        double alpha_mass, double h2_scale) const {
+                                        double alpha_mass, double h2_scale,
+                                        const std::vector<double>& mass_weights,
+                                        const std::vector<double>& y_scale) const {
  const Data& d = *data_;
  if (!tri_weights.empty() && tri_weights.size() != d.parent.size()) {
   throw std::invalid_argument("PS weighted_hessian triangle weight size mismatch");
+ }
+ if (!mass_weights.empty() && mass_weights.size() != d.parent.size()) {
+  throw std::invalid_argument("PS weighted_hessian mass weight size mismatch");
+ }
+ if (!y_scale.empty() && y_scale.size() != d.parent.size()) {
+  throw std::invalid_argument("PS weighted_hessian y_scale weight size mismatch");
  }
  h = d.mass;
  std::fill(h.value.begin(), h.value.end(), 0.0);
  for (size_t t = 0; t < d.parent.size(); ++t) {
   const Parent& p = d.parent[t];
   const double w = tri_weights.empty() ? 1.0 : tri_weights[t];
-  M9 loc = alpha_mass * p.mass + w * p.smooth;
+  const double mw = mass_weights.empty() ? 1.0 : mass_weights[t];
+  const double sy = y_scale.empty() ? 1.0 : y_scale[t];
+  if (!(sy > 0.0) || !std::isfinite(sy)) {
+   throw std::invalid_argument("PS weighted_hessian y_scale must be positive finite");
+  }
+  M9 loc = (alpha_mass * mw) * p.mass + (w * sy) * p.smooth_y + w * p.smooth_z;
   if (h2_scale > 0.0 && p.curvature) {
    loc.noalias() += (w * h2_scale) * (*p.curvature);
   }
@@ -257,19 +274,21 @@ void PSRegularization::weighted_hessian(ModelHessian& h, const std::vector<doubl
  }
  for (double v : h.value) finite(v);
 }
-void PSRegularization::evaluate_bounded_excess(
+void PSRegularization::evaluate_bounded_h2(
     const ModelHessian& base_hessian, const std::vector<double>& tri_weights,
     double h2_scale, double tau, const std::vector<double>& m,
     const std::vector<double>& prior, double& phi, std::vector<double>& grad,
     ModelHessian& hessian, bool with_hessian) const {
  const Data& d = *data_;
  if (m.size() != static_cast<size_t>(d.n) || prior.size() != m.size()) {
-  throw std::invalid_argument("PS bounded_excess model sizes");
+  throw std::invalid_argument("PS bounded_h2 model sizes");
  }
  if (!tri_weights.empty() && tri_weights.size() != d.parent.size()) {
-  throw std::invalid_argument("PS bounded_excess triangle weight size mismatch");
+  throw std::invalid_argument("PS bounded_h2 triangle weight size mismatch");
  }
- if (!(tau > 0.0) || !std::isfinite(tau)) throw std::invalid_argument("PS bounded_excess tau must be positive");
+ if (!(tau > 0.0) || !std::isfinite(tau)) {
+  throw std::invalid_argument("PS bounded_h2 tau must be positive finite");
+ }
  std::vector<double> delta(m.size());
  for (size_t i = 0; i < m.size(); ++i) {
   finite(m[i]); finite(prior[i]);
@@ -282,12 +301,18 @@ void PSRegularization::evaluate_bounded_excess(
  phi = static_cast<double>(sum);
  if (with_hessian) hessian = base_hessian;
 
+ if (!(h2_scale > 0.0)) {
+  finite(phi);
+  for (double v : grad) finite(v);
+  return;
+ }
+
  const double tau2 = tau * tau;
  for (size_t t = 0; t < d.parent.size(); ++t) {
   const Parent& p = d.parent[t];
+  if (!p.curvature) continue;
   const double w = tri_weights.empty() ? 1.0 : tri_weights[t];
-  const double w_exc = std::max(0.0, w - 1.0);
-  if (!(w_exc > 0.0) && !(h2_scale > 0.0 && p.curvature)) continue;
+  if (!(w > 0.0)) continue;
   double tri_area = 0.0;
   for (const auto& q : p.patch) tri_area += q.area;
   const double e_cap = tau2 * tri_area * d.inv_l2;
@@ -297,13 +322,10 @@ void PSRegularization::evaluate_bounded_excess(
   for (size_t i = 0; i < p.node.size(); ++i) values[i] = delta[p.node[i]];
   const V9 local = p.pull * values;
 
-  M9 A = w_exc * p.smooth;
-  if (h2_scale > 0.0 && p.curvature) {
-   A.noalias() += (w * h2_scale) * (*p.curvature);
-  }
+  const M9 A = (w * h2_scale) * (*p.curvature);
   const V9 Al = A * local;
   const double e_loc = std::max(0.0, 0.5 * local.dot(Al));
-  const double cap = std::max(1.0, w_exc) * e_cap;
+  const double cap = std::max(1.0, w) * e_cap;
   const double u = e_loc / cap;
   const double inv1u = 1.0 / (1.0 + u);
   const double weight = inv1u * inv1u;

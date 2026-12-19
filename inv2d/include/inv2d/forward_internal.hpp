@@ -79,8 +79,29 @@ struct SigmaMap {
   std::vector<std::vector<GradientColumn>> jac;
   std::unique_ptr<Field> field;
   bool ps_quad_hp3 = false;
+  std::vector<int> earth_tri_id;  // Maps earth triangle index et -> full mesh triangle index t.
   std::vector<double> ps_quad_w;  // Geometry-only PS basis weights: n_earth_tri * nq * 9.
 };
+
+// Worker count for inv2d-side quadrature/material kernels (mirrors PSMT2D_FREQ_THREADS).
+int inv2d_worker_threads();
+void parallel_for_range_impl(std::size_t count, int nthreads,
+                             void (*fn)(std::size_t, std::size_t, void*), void* ctx);
+template <typename Func>
+inline void parallel_for_range(std::size_t count, int nthreads, Func&& fn) {
+  if (count == 0) return;
+  if (nthreads <= 1 || count < 256) {
+    fn(0, count);
+    return;
+  }
+  auto* fn_ptr = &fn;
+  parallel_for_range_impl(
+      count, nthreads,
+      [](std::size_t beg, std::size_t end, void* ctx) {
+        (*static_cast<decltype(fn_ptr)>(ctx))(beg, end);
+      },
+      static_cast<void*>(fn_ptr));
+}
 
 // Callback context for per-frequency adjoint and randomized probe evaluation.
 struct FreqHookCtx {

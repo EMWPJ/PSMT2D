@@ -150,8 +150,8 @@ bool MgoptDriver::run_phase2_fine_verify_and_vcycles() {
       if (eval_session_data(fine_session, full_f, false, phi_d_f, raw_g, res, irls_w_f, accepted_pred) != 0) {
         return false;
       }
-      phi_m_f = eval_model_energy(ps_f, H_f, m_f, fine_e.prior);
       rms_f = std::sqrt(phi_d_f / static_cast<double>(data.size()));
+      phi_m_f = eval_model_energy(ps_f, H_f, m_f, fine_e.prior);
       log_rows.push_back(MgoptLogRow{0, rms_f, lambda, phi_d_f, phi_m_f, 0.0});
       std::fprintf(stderr, "fmg_fine_check rms %.6f phi_d %.6g phi_m %.6g lambda %.6g t %.1fs\n",
                    rms_f, phi_d_f, phi_m_f, lambda, elapsed());

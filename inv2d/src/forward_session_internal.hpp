@@ -62,6 +62,10 @@ struct HP3DataSession::Impl {
   bool ready=false, have_gradient=false;
   double phi=0;
 
+  // Reusable scratch buffers to avoid per-call 8 MB mmap/munmap page-fault churn in JVP/VJP.
+  std::vector<double> ws_jvp_dq, ws_jvp_dv, ws_jvp_raw, ws_jvp_md, ws_jvp_gy, ws_jvp_gz;
+  std::vector<double> ws_adj_dq, ws_adj_dv, ws_adj_draw;
+
   Impl(ForwardMesh m, std::vector<Datum> d, std::vector<double> f, ForwardRequest r);
   ~Impl();
   std::array<hp3_interval::Real,9> certificate_weights(const CertificateSample& sample) const;

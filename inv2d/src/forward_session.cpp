@@ -281,12 +281,13 @@ int HP3DataSession::Impl::grouped_adjoint(const std::vector<double>& draw,const 
   return 0;
 }
 int HP3DataSession::Impl::raw_adjoint(const std::vector<double>& draw, std::vector<double>& out, std::string& error) {
-  std::vector<double> dq(nq,0.),dv(nv,0.);
+  ws_adj_dq.assign(static_cast<size_t>(nq), 0.0);
+  ws_adj_dv.assign(static_cast<size_t>(nv), 0.0);
   EnvGuard env(request.work_dir);
   environment(env);
   ++adjoints;
   if (survey_jt && freqs.size()>1) {
-    if (survey_jt(draw.data(),ns,static_cast<int>(freqs.size()),dq.data(),nq,dv.data(),nv)) {
+    if (survey_jt(draw.data(),ns,static_cast<int>(freqs.size()),ws_adj_dq.data(),nq,ws_adj_dv.data(),nv)) {
       error="HP3 retained survey adjoint failed";return 1;
     }
   } else {
@@ -295,25 +296,25 @@ int HP3DataSession::Impl::raw_adjoint(const std::vector<double>& draw, std::vect
       if (jt(static_cast<int>(f),draw.data()+f*ns*6,ns,q.data(),nq,v.data(),nv)) {
         error="HP3 retained-factor adjoint failed";return 1;
       }
-      for (int k=0;k<nq;++k) dq[k]+=q[k];
-      for (int k=0;k<nv;++k) dv[k]+=v[k];
+      for (int k=0;k<nq;++k) ws_adj_dq[k]+=q[k];
+      for (int k=0;k<nv;++k) ws_adj_dv[k]+=v[k];
     }
   }
-  return material_transpose(dq,dv,out,error);
+  return material_transpose(ws_adj_dq,ws_adj_dv,out,error);
 }
 int HP3DataSession::Impl::adjoint(std::string&error){
   if(identity(error))return 1;
   if(have_gradient)return 0;
-  std::vector<double> draw(static_cast<size_t>(ns)*freqs.size()*6,0.);
+  ws_adj_draw.assign(static_cast<size_t>(ns)*freqs.size()*6, 0.0);
   for (std::size_t d=0;d<data.size();++d) {
     int index,slot;double scale,value;
     if (datum_row(d,index,slot,scale,value,error)) return 1;
-    draw[static_cast<std::size_t>(index)*6+slot]+=2.*residual[d]*scale/data[d].sigma;
+    ws_adj_draw[static_cast<std::size_t>(index)*6+slot]+=2.*residual[d]*scale/data[d].sigma;
   }
   if (gradient_bands.empty()) {
-    if (raw_adjoint(draw,gradient,error)) return 1;
+    if (raw_adjoint(ws_adj_draw,gradient,error)) return 1;
   } else {
-    if (grouped_adjoint(draw,gradient_bands,band_columns,error)) return 1;
+    if (grouped_adjoint(ws_adj_draw,gradient_bands,band_columns,error)) return 1;
     gradient.assign(model.size(),0.);
     for (auto& column:band_columns) for (size_t i=0;i<gradient.size();++i) {
       gradient[i]+=column[i];

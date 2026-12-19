@@ -178,6 +178,72 @@ void test_ps_regularization(const inv2d::Mesh& earth, double length_m, const inv
   std::cout << "[PASS] Survey-weighted PS E_unit=" << e_survey << " (< " << e_global
             << ") directional FD rel_err=" << fd_s_rel << "\n";
   require(fd_s_rel < 1.0e-9, "Survey-weighted PS directional FD error exceeded 1e-9");
+
+  // 3) v3.2 weighted_hessian (tail-anchored mass + shallow lateral boost) & evaluate_bounded_h2
+  inv2d::PSRegularization reg_v32(earth, length_m, 1.0, 1.0, 0, &domain, true,
+                                  inv2d::PSCurvatureScale::SurveyLength);
+  const size_t nt = earth.tri.size() / 3;
+  std::vector<double> w_tri(nt), mw_tri(nt), sy_tri(nt);
+  for (size_t t = 0; t < nt; ++t) {
+    const double frac = static_cast<double>(t) / std::max<size_t>(1, nt - 1);
+    w_tri[t] = 0.08 + (12.0 - 0.08) * (0.5 + 0.5 * std::sin(7.0 * frac));
+    mw_tri[t] = 0.05 + 0.95 / (1.0 + 9.0 * frac * frac);
+    sy_tri[t] = 1.0 + 2.0 * std::exp(-2.0 * frac * frac);
+  }
+  inv2d::ModelHessian H_base, H_quad_h2;
+  reg_v32.weighted_hessian(H_base, w_tri, 8.0, 0.0, mw_tri, sy_tri);
+  reg_v32.weighted_hessian(H_quad_h2, w_tri, 8.0, 3.0e-5, mw_tri, sy_tri);
+
+  double phi_b = 0.0;
+  std::vector<double> grad_b;
+  inv2d::ModelHessian H_b;
+  reg_v32.evaluate_bounded_h2(H_base, w_tri, 3.0e-5, 20.0, m, prior, phi_b, grad_b, H_b, true);
+  require(phi_b > 0.0 && grad_b.size() == nv, "v3.2 bounded_h2 returned invalid energy/gradient");
+
+  // Check SPD majorizer Hessian
+  double vHbv = 0.0;
+  for (size_t i = 0; i < nv; ++i) {
+    const double vi = std::sin(0.19 * static_cast<double>(i + 1));
+    for (int k = H_b.row_ptr[i]; k < H_b.row_ptr[i + 1]; ++k) {
+      const double vj = std::sin(0.19 * static_cast<double>(H_b.col[static_cast<size_t>(k)] + 1));
+      vHbv += vi * H_b.value[static_cast<size_t>(k)] * vj;
+    }
+  }
+  require(vHbv > 0.0, "v3.2 bounded_h2 majorizer Hessian not positive definite");
+
+  // Directional central-FD gradient check for evaluate_bounded_h2
+  const double eps_b = 1.0e-6;
+  std::vector<double> dir_b(nv), mpb(nv), mmb(nv);
+  double gb_dot_d = 0.0;
+  for (size_t i = 0; i < nv; ++i) {
+    dir_b[i] = std::cos(1.3e-4 * earth.y[i] + 0.5) * std::sin(1.9e-4 * earth.z[i] - 0.2);
+    mpb[i] = m[i] + eps_b * dir_b[i];
+    mmb[i] = m[i] - eps_b * dir_b[i];
+    gb_dot_d += grad_b[i] * dir_b[i];
+  }
+  double phib_p = 0.0, phib_m = 0.0;
+  reg_v32.evaluate_bounded_h2(H_base, w_tri, 3.0e-5, 20.0, mpb, prior, phib_p, g_unused, h_unused, false);
+  reg_v32.evaluate_bounded_h2(H_base, w_tri, 3.0e-5, 20.0, mmb, prior, phib_m, g_unused, h_unused, false);
+  const double fd_b = (phib_p - phib_m) / (2.0 * eps_b);
+  const double fd_b_rel = std::abs(fd_b - gb_dot_d) / std::max(1.0e-12, std::abs(gb_dot_d));
+  std::cout << "[PASS] v3.2 bounded_h2 directional central FD rel_err=" << fd_b_rel << "\n";
+  require(fd_b_rel < 1.0e-8, "v3.2 bounded_h2 directional FD error exceeded 1e-8");
+
+  // Saturation bound check: bounded H2 must be strictly below quadratic H2 on high-curvature spikes
+  std::vector<double> m_spike(nv);
+  for (size_t i = 0; i < nv; ++i) m_spike[i] = 2.0 + ((i & 1u) ? 2.5 : -2.5);
+  double phi_sp_b = 0.0, phi_sp_q = 0.0;
+  reg_v32.evaluate_bounded_h2(H_base, w_tri, 3.0e-5, 20.0, m_spike, prior, phi_sp_b, g_unused, h_unused, false);
+  for (size_t i = 0; i < nv; ++i) {
+    double hi = 0.0;
+    for (int k = H_quad_h2.row_ptr[i]; k < H_quad_h2.row_ptr[i + 1]; ++k) {
+      hi += H_quad_h2.value[static_cast<size_t>(k)] * (m_spike[static_cast<size_t>(H_quad_h2.col[static_cast<size_t>(k)])] - prior[static_cast<size_t>(H_quad_h2.col[static_cast<size_t>(k)])]);
+    }
+    phi_sp_q += 0.5 * (m_spike[i] - prior[i]) * hi;
+  }
+  std::cout << "[PASS] v3.2 bounded_h2 saturation: phi_bounded=" << phi_sp_b
+            << " < phi_quad_h2=" << phi_sp_q << "\n";
+  require(phi_sp_b < phi_sp_q, "v3.2 bounded_h2 failed to saturate below quadratic H2");
 }
 
 void test_intergrid_adjoint(const inv2d::ForwardMesh& coarse, const inv2d::ForwardMesh& fine) {

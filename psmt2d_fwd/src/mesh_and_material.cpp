@@ -34,6 +34,12 @@ SolverSession::SolverSession() {
       const int v = std::atoi(s);
       freq_threads = (v > 0) ? v : 1;
     }
+  } else if (const char* inv_th = std::getenv("INV2D_THREADS")) {
+    const int v = std::atoi(inv_th);
+    freq_threads = (v > 0) ? v : 1;
+  } else {
+    const unsigned hc = std::thread::hardware_concurrency();
+    freq_threads = (hc > 0) ? std::min(static_cast<int>(hc), 12) : 1;
   }
 }
 

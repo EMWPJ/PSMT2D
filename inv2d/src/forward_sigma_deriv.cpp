@@ -11,14 +11,155 @@
 #include "inv2d/lattice.hpp"
 #include "inv2d/mesh.hpp"
 #include "inv2d/piecewise.hpp"
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace inv2d {
 namespace fwd_internal {
+
+namespace {
+
+class Inv2dThreadPool {
+ public:
+  Inv2dThreadPool() = default;
+  ~Inv2dThreadPool() {
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      stop_ = true;
+      ++gen_;
+    }
+    cv_work_.notify_all();
+    for (auto& th : workers_) {
+      if (th.joinable()) th.join();
+    }
+  }
+
+  void run(std::size_t count, int nthreads, void (*fn)(std::size_t, std::size_t, void*), void* ctx) {
+    if (count == 0) return;
+    const int nworkers = static_cast<int>(std::min<std::size_t>(count, static_cast<std::size_t>(std::max(1, nthreads))));
+    if (nworkers <= 1) {
+      fn(0, count, ctx);
+      return;
+    }
+    std::lock_guard<std::mutex> call_lk(dispatch_mtx_);
+    const int need_bg = nworkers - 1;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      while (static_cast<int>(workers_.size()) < need_bg) {
+        const int wid = static_cast<int>(workers_.size());
+        workers_.emplace_back(&Inv2dThreadPool::worker_loop, this, wid);
+      }
+      fn_ = fn;
+      ctx_ = ctx;
+      count_ = count;
+      nworkers_ = nworkers;
+      active_bg_ = need_bg;
+      first_err_ = nullptr;
+      remaining_bg_.store(need_bg, std::memory_order_relaxed);
+      ++gen_;
+    }
+    cv_work_.notify_all();
+    run_slice(0);
+    if (remaining_bg_.load(std::memory_order_acquire) > 0) {
+      std::unique_lock<std::mutex> lk(mtx_);
+      cv_done_.wait(lk, [&]() { return remaining_bg_.load(std::memory_order_acquire) == 0; });
+    }
+    if (first_err_) {
+      std::exception_ptr err = first_err_;
+      first_err_ = nullptr;
+      std::rethrow_exception(err);
+    }
+  }
+
+ private:
+  void run_slice(int slot) {
+    const std::size_t beg = (count_ * static_cast<std::size_t>(slot)) / static_cast<std::size_t>(nworkers_);
+    const std::size_t end = (count_ * static_cast<std::size_t>(slot + 1)) / static_cast<std::size_t>(nworkers_);
+    if (beg >= end) return;
+    try {
+      fn_(beg, end, ctx_);
+    } catch (...) {
+      std::lock_guard<std::mutex> lk(err_mtx_);
+      if (!first_err_) first_err_ = std::current_exception();
+    }
+  }
+
+  void worker_loop(int wid) {
+    std::size_t seen = 0;
+    for (;;) {
+      bool participate = false;
+      {
+        std::unique_lock<std::mutex> lk(mtx_);
+        cv_work_.wait(lk, [&]() { return stop_ || gen_ != seen; });
+        if (stop_) return;
+        seen = gen_;
+        participate = (wid < active_bg_);
+      }
+      if (participate) {
+        run_slice(wid + 1);
+        if (remaining_bg_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+          std::lock_guard<std::mutex> lk(mtx_);
+          cv_done_.notify_one();
+        }
+      }
+    }
+  }
+
+  std::mutex dispatch_mtx_;
+  std::mutex mtx_;
+  std::mutex err_mtx_;
+  std::condition_variable cv_work_;
+  std::condition_variable cv_done_;
+  std::vector<std::thread> workers_;
+  void (*fn_)(std::size_t, std::size_t, void*) = nullptr;
+  void* ctx_ = nullptr;
+  std::size_t count_ = 0;
+  int nworkers_ = 1;
+  int active_bg_ = 0;
+  std::size_t gen_ = 0;
+  bool stop_ = false;
+  std::atomic<int> remaining_bg_{0};
+  std::exception_ptr first_err_ = nullptr;
+};
+
+Inv2dThreadPool& inv2d_pool() {
+  static Inv2dThreadPool pool;
+  return pool;
+}
+
+}  // namespace
+
+int inv2d_worker_threads() {
+  if (const char* s = std::getenv("PSMT2D_FREQ_THREADS")) {
+    if (std::strcmp(s, "auto") == 0 || std::strcmp(s, "AUTO") == 0) {
+      const unsigned hc = std::thread::hardware_concurrency();
+      return (hc > 0) ? static_cast<int>(hc) : 1;
+    }
+    const int v = std::atoi(s);
+    return (v > 0) ? v : 1;
+  }
+  if (const char* inv_th = std::getenv("INV2D_THREADS")) {
+    const int v = std::atoi(inv_th);
+    return (v > 0) ? v : 1;
+  }
+  const unsigned hc = std::thread::hardware_concurrency();
+  return (hc > 0) ? std::min(static_cast<int>(hc), 12) : 1;
+}
+
+void parallel_for_range_impl(std::size_t count, int nthreads,
+                             void (*fn)(std::size_t, std::size_t, void*), void* ctx) {
+  inv2d_pool().run(count, nthreads, fn, ctx);
+}
 
 int prepare_sigma_map(const ForwardMesh& mesh, SigmaMap& out, std::string& error, bool hp3) {
   const int n = static_cast<int>(mesh.y.size());
@@ -84,33 +225,67 @@ int apply_sigma_deriv(const SigmaMap& map, const ForwardMesh& mesh, double rho_m
                              !map.sigma_quad.empty() &&
                              map.ps_quad_w.size() == n_earth_tri * static_cast<size_t>(nq) * 9;
   if (use_cached_ps) {
-    std::vector<double> dgy(static_cast<size_t>(ne), 0.0);
-    std::vector<double> dgz(static_cast<size_t>(ne), 0.0);
-    size_t earth_tri = 0;
-    for (int t = 0; t < ntri; ++t) {
-      if (mesh.attr[static_cast<size_t>(t)] < 0) continue;
-      const int v0 = map.earth.tri[3 * earth_tri];
-      const int v1 = map.earth.tri[3 * earth_tri + 1];
-      const int v2 = map.earth.tri[3 * earth_tri + 2];
-      const size_t kbase = static_cast<size_t>(t) * static_cast<size_t>(nq);
-      const double* w = map.ps_quad_w.data() + earth_tri * static_cast<size_t>(nq) * 9;
-      double dm0 = 0.0, dm1 = 0.0, dm2 = 0.0;
-      double gy0 = 0.0, gz0 = 0.0, gy1 = 0.0, gz1 = 0.0, gy2 = 0.0, gz2 = 0.0;
-      for (int q = 0; q < nq; ++q, w += 9) {
-        const size_t k = kbase + static_cast<size_t>(q);
-        const double s = dquad[k] * (-ln10 * map.sigma_quad[k]);
-        dm0 += s * w[0]; dm1 += s * w[1]; dm2 += s * w[2];
-        gy0 += s * w[3]; gz0 += s * w[4];
-        gy1 += s * w[5]; gz1 += s * w[6];
-        gy2 += s * w[7]; gz2 += s * w[8];
+    thread_local std::vector<double> dgy;
+    thread_local std::vector<double> dgz;
+    thread_local std::vector<double> tri_acc;
+    thread_local std::vector<int> local_et_id;
+    dgy.assign(static_cast<size_t>(ne), 0.0);
+    dgz.assign(static_cast<size_t>(ne), 0.0);
+    const std::vector<int>* et_id_ptr = &map.earth_tri_id;
+    if (map.earth_tri_id.size() != n_earth_tri) {
+      local_et_id.clear();
+      local_et_id.reserve(n_earth_tri);
+      for (int t = 0; t < ntri; ++t) {
+        if (mesh.attr[static_cast<size_t>(t)] >= 0) local_et_id.push_back(t);
       }
-      dphi_dm[static_cast<size_t>(v0)] += dm0;
-      dphi_dm[static_cast<size_t>(v1)] += dm1;
-      dphi_dm[static_cast<size_t>(v2)] += dm2;
-      dgy[static_cast<size_t>(v0)] += gy0; dgz[static_cast<size_t>(v0)] += gz0;
-      dgy[static_cast<size_t>(v1)] += gy1; dgz[static_cast<size_t>(v1)] += gz1;
-      dgy[static_cast<size_t>(v2)] += gy2; dgz[static_cast<size_t>(v2)] += gz2;
-      ++earth_tri;
+      et_id_ptr = &local_et_id;
+    }
+    const int* et_to_t = et_id_ptr->data();
+    const size_t need_acc = n_earth_tri * 9;
+    if (tri_acc.size() < need_acc) tri_acc.resize(need_acc);
+
+    const double* dq_p = dquad.data();
+    const double* sq_p = map.sigma_quad.data();
+    const double* pw_p = map.ps_quad_w.data();
+    double* acc_p = tri_acc.data();
+    const size_t stride_w = static_cast<size_t>(nq) * 9;
+    const int nworkers = std::min(inv2d_worker_threads(), 8);
+
+    parallel_for_range(n_earth_tri, nworkers, [&](size_t beg, size_t end) {
+      for (size_t et = beg; et < end; ++et) {
+        const size_t kbase = static_cast<size_t>(et_to_t[et]) * static_cast<size_t>(nq);
+        const double* w = pw_p + et * stride_w;
+        const double* dqk = dq_p + kbase;
+        const double* sqk = sq_p + kbase;
+        double dm0 = 0.0, dm1 = 0.0, dm2 = 0.0;
+        double gy0 = 0.0, gz0 = 0.0, gy1 = 0.0, gz1 = 0.0, gy2 = 0.0, gz2 = 0.0;
+        for (int q = 0; q < nq; ++q, w += 9) {
+          const double s = dqk[q] * (-ln10 * sqk[q]);
+          dm0 += s * w[0]; dm1 += s * w[1]; dm2 += s * w[2];
+          gy0 += s * w[3]; gz0 += s * w[4];
+          gy1 += s * w[5]; gz1 += s * w[6];
+          gy2 += s * w[7]; gz2 += s * w[8];
+        }
+        double* dst = acc_p + et * 9;
+        dst[0] = dm0; dst[1] = dm1; dst[2] = dm2;
+        dst[3] = gy0; dst[4] = gz0;
+        dst[5] = gy1; dst[6] = gz1;
+        dst[7] = gy2; dst[8] = gz2;
+      }
+    });
+
+    // Deterministic serial scatter in exact triangle order preserves bit-for-bit parity.
+    for (size_t et = 0; et < n_earth_tri; ++et) {
+      const int v0 = map.earth.tri[3 * et];
+      const int v1 = map.earth.tri[3 * et + 1];
+      const int v2 = map.earth.tri[3 * et + 2];
+      const double* a = acc_p + et * 9;
+      dphi_dm[static_cast<size_t>(v0)] += a[0];
+      dphi_dm[static_cast<size_t>(v1)] += a[1];
+      dphi_dm[static_cast<size_t>(v2)] += a[2];
+      dgy[static_cast<size_t>(v0)] += a[3]; dgz[static_cast<size_t>(v0)] += a[4];
+      dgy[static_cast<size_t>(v1)] += a[5]; dgz[static_cast<size_t>(v1)] += a[6];
+      dgy[static_cast<size_t>(v2)] += a[7]; dgz[static_cast<size_t>(v2)] += a[8];
     }
     for (int node = 0; node < ne; ++node) {
       const double gy_w = dgy[static_cast<size_t>(node)];

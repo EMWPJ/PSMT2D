@@ -272,7 +272,11 @@ int HP3DataSession::jvp_selected(const std::vector<double>&at,const std::vector<
       error="invalid frequency selection or unavailable HP3 selected tangent";
       return 1;
     }
-    std::vector<double> dq(s.nq,0.),dv(s.nv,0.);const double ln10=std::log(10.);
+    s.ws_jvp_dq.assign(static_cast<size_t>(s.nq), 0.0);
+    s.ws_jvp_dv.assign(static_cast<size_t>(s.nv), 0.0);
+    std::vector<double>& dq = s.ws_jvp_dq;
+    std::vector<double>& dv = s.ws_jvp_dv;
+    const double ln10=std::log(10.);
     if(s.ps){
       for(size_t t=0;t<s.mesh.attr.size();++t)if(s.ps_cache.qbase[t]>=0)for(int q=0;q<100;++q){size_t row=s.ps_cache.qbase[t]+q,k=t*100+q;dq[k]=-ln10*s.qsigma[k]*ps_row_value(s.ps->basis,s.ps_cache.qparent[row],s.ps_cache.qw.data()+9*row,direction);}
       for(int v=0;v<s.nv;++v)if(s.ps_cache.vparent[v]>=0)dv[v]=-ln10*s.vsigma[v]*ps_row_value(s.ps->basis,s.ps_cache.vparent[v],s.ps_cache.vw.data()+9*v,direction);
@@ -284,7 +288,12 @@ int HP3DataSession::jvp_selected(const std::vector<double>&at,const std::vector<
       for(int k=0;k<s.nv;++k)if(s.vcell[k]>=0)dv[k]=-ln10*s.vsigma[k]*direction[s.vcell[k]];
     }else{
     const size_t ne = s.map.m.size();
-    std::vector<double> md(ne, 0.0), gy(ne, 0.0), gz(ne, 0.0);
+    s.ws_jvp_md.assign(ne, 0.0);
+    s.ws_jvp_gy.assign(ne, 0.0);
+    s.ws_jvp_gz.assign(ne, 0.0);
+    std::vector<double>& md = s.ws_jvp_md;
+    std::vector<double>& gy = s.ws_jvp_gy;
+    std::vector<double>& gz = s.ws_jvp_gz;
     for(size_t i=0;i<direction.size();i++)if(s.map.remap[i]>=0)md[s.map.remap[i]]=direction[i];
     const size_t n_et = s.map.earth.tri.size() / 3;
     if (!s.map.ps_quad_w.empty() && s.map.ps_quad_hp3 && s.map.ps_quad_w.size() == n_et * 100 * 9) {
@@ -298,25 +307,45 @@ int HP3DataSession::jvp_selected(const std::vector<double>&at,const std::vector<
         gy[i] = yv;
         gz[i] = zv;
       }
-      size_t et = 0;
-      for (size_t t = 0; t < s.mesh.attr.size(); ++t) {
-        if (s.mesh.attr[t] < 0) continue;
-        const int v0 = s.map.earth.tri[3 * et];
-        const int v1 = s.map.earth.tri[3 * et + 1];
-        const int v2 = s.map.earth.tri[3 * et + 2];
-        const double m0 = md[v0], m1 = md[v1], m2 = md[v2];
-        const double gy0 = gy[v0], gz0 = gz[v0], gy1 = gy[v1], gz1 = gz[v1], gy2 = gy[v2], gz2 = gz[v2];
-        const double* w = s.map.ps_quad_w.data() + et * 900;
-        const size_t kbase = t * 100;
-        for (int q = 0; q < 100; ++q, w += 9) {
-          const double dm = w[0] * m0 + w[1] * m1 + w[2] * m2 +
-                            w[3] * gy0 + w[4] * gz0 +
-                            w[5] * gy1 + w[6] * gz1 +
-                            w[7] * gy2 + w[8] * gz2;
-          dq[kbase + static_cast<size_t>(q)] = -ln10 * s.map.sigma_quad[kbase + static_cast<size_t>(q)] * dm;
+      if (s.map.earth_tri_id.size() != n_et) {
+        s.map.earth_tri_id.clear();
+        s.map.earth_tri_id.reserve(n_et);
+        for (size_t t = 0; t < s.mesh.attr.size(); ++t) {
+          if (s.mesh.attr[t] >= 0) s.map.earth_tri_id.push_back(static_cast<int>(t));
         }
-        ++et;
       }
+      const int* et_to_t = s.map.earth_tri_id.data();
+      const int* etri = s.map.earth.tri.data();
+      const double* md_p = md.data();
+      const double* gy_p = gy.data();
+      const double* gz_p = gz.data();
+      const double* pw_p = s.map.ps_quad_w.data();
+      const double* sq_p = s.map.sigma_quad.data();
+      double* dq_p = dq.data();
+      const int nworkers = std::min(inv2d_worker_threads(), 8);
+
+      parallel_for_range(n_et, nworkers, [&](size_t beg, size_t end) {
+        for (size_t et = beg; et < end; ++et) {
+          const int v0 = etri[3 * et];
+          const int v1 = etri[3 * et + 1];
+          const int v2 = etri[3 * et + 2];
+          const double m0 = md_p[v0], m1 = md_p[v1], m2 = md_p[v2];
+          const double gy0 = gy_p[v0], gz0 = gz_p[v0];
+          const double gy1 = gy_p[v1], gz1 = gz_p[v1];
+          const double gy2 = gy_p[v2], gz2 = gz_p[v2];
+          const double* w = pw_p + et * 900;
+          const size_t kbase = static_cast<size_t>(et_to_t[et]) * 100;
+          const double* sqk = sq_p + kbase;
+          double* dqk = dq_p + kbase;
+          for (int q = 0; q < 100; ++q, w += 9) {
+            const double dm = w[0] * m0 + w[1] * m1 + w[2] * m2 +
+                              w[3] * gy0 + w[4] * gz0 +
+                              w[5] * gy1 + w[6] * gz1 +
+                              w[7] * gy2 + w[8] * gz2;
+            dqk[q] = -ln10 * sqk[q] * dm;
+          }
+        }
+      });
     } else {
       vertex_gradients(s.map.earth,md,gy,gz);Field tangent(s.map.earth,md,gy,gz);
       int et=0;
@@ -332,7 +361,8 @@ int HP3DataSession::jvp_selected(const std::vector<double>&at,const std::vector<
     }
     for(int id:s.mesh.station)dv[id]=-ln10/s.mesh.rho[id]*direction[id];
     }
-    std::vector<double> raw(static_cast<size_t>(s.ns)*s.freqs.size()*6,0.);
+    s.ws_jvp_raw.assign(static_cast<size_t>(s.ns)*s.freqs.size()*6, 0.0);
+    std::vector<double>& raw = s.ws_jvp_raw;
     EnvGuard env(s.request.work_dir);s.environment(env);++s.jvps;
     if (!selected.empty()) {
       if (s.selected_jv(dq.data(),s.nq,dv.data(),s.nv,raw.data(),s.ns,

@@ -95,15 +95,18 @@ struct MgoptDriver {
   bool skip_coarse_fmg = false;
   bool skip_vcycle = false;
   bool force_full_freq = false;
-  // Dimensionless physics-derived v3.1 defaults (zero per-model tuning).
+  // Dimensionless physics-derived v3.2 defaults (zero per-model tuning).
   double skin_coarse_factor = 1.0;
   bool use_band1_lf = true;
   double h2_scale = 3.0e-5;
-  double sens_beta = 0.5;
-  double sens_wmin = 1.0;
+  double sens_beta = 0.70;
+  double sens_wmin = 0.08;
   double sens_wmax = 12.0;
   double mass_alpha = 8.0;
-  double bounded_excess_tau = 0.0;
+  double bounded_h2_tau = 20.0;
+  bool tail_anchored_mass = true;
+  double shallow_y_boost = 3.0;
+  double shallow_z_scale = 1.2;
   Vector w_tri_f_cached;
   Vector w_tri_c_cached;
   bool sens_initialized = false;

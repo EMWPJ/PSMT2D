@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 #include <sys/stat.h>
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -627,36 +628,47 @@ int prepare_forward_packet(const ForwardMesh& mesh, const std::vector<double>& f
     retained_material->field = std::move(field);
     if (retained_material->jac.empty())
       gradient_jacobian(retained_material->earth, retained_material->jac);
-    constexpr size_t kMaxPsQuadCacheDoubles = 6000000ULL;  // <= 48 MB cap to bound fine-mesh Peak RSS.
+    constexpr size_t kMaxPsQuadCacheDoubles = 16000000ULL;  // <= 128 MB cap covers fine meshes up to ~17.7k earth tris.
     const size_t n_et_cand = retained_material->earth.tri.size() / 3;
     const size_t need_doubles = n_et_cand * static_cast<size_t>(nq) * 9;
+    if (retained_material->earth_tri_id.size() != n_et_cand) {
+      retained_material->earth_tri_id.clear();
+      retained_material->earth_tri_id.reserve(n_et_cand);
+      for (int t = 0; t < ntri; ++t) {
+        if (mesh.attr[static_cast<size_t>(t)] >= 0) retained_material->earth_tri_id.push_back(t);
+      }
+    }
     if (retained_material->field && need_doubles <= kMaxPsQuadCacheDoubles &&
         (retained_material->ps_quad_w.empty() || retained_material->ps_quad_hp3 != hp3)) {
       const size_t n_et = n_et_cand;
       retained_material->ps_quad_w.resize(need_doubles);
       retained_material->ps_quad_hp3 = hp3;
-      bool all_ok = true;
-      for (size_t et = 0; et < n_et && all_ok; ++et) {
-        const int v0 = retained_material->earth.tri[3 * et];
-        const int v1 = retained_material->earth.tri[3 * et + 1];
-        const int v2 = retained_material->earth.tri[3 * et + 2];
-        const double y0 = retained_material->earth.y[static_cast<size_t>(v0)];
-        const double z0 = retained_material->earth.z[static_cast<size_t>(v0)];
-        const double y1 = retained_material->earth.y[static_cast<size_t>(v1)];
-        const double z1 = retained_material->earth.z[static_cast<size_t>(v1)];
-        const double y2 = retained_material->earth.y[static_cast<size_t>(v2)];
-        const double z2 = retained_material->earth.z[static_cast<size_t>(v2)];
-        for (int q = 0; q < nq; ++q) {
-          double yq, zq;
-          material_point(y0, z0, y1, z1, y2, z2, q, hp3, yq, zq);
-          double* dst = retained_material->ps_quad_w.data() + (et * static_cast<size_t>(nq) + static_cast<size_t>(q)) * 9;
-          if (!retained_material->field->eval_partials_in_triangle(static_cast<int>(et), yq, zq, dst)) {
-            all_ok = false;
-            break;
+      std::atomic<bool> all_ok(true);
+      const int nworkers = std::min(inv2d_worker_threads(), 8);
+      parallel_for_range(n_et, nworkers, [&](size_t beg, size_t end) {
+        for (size_t et = beg; et < end; ++et) {
+          if (!all_ok.load(std::memory_order_relaxed)) return;
+          const int v0 = retained_material->earth.tri[3 * et];
+          const int v1 = retained_material->earth.tri[3 * et + 1];
+          const int v2 = retained_material->earth.tri[3 * et + 2];
+          const double y0 = retained_material->earth.y[static_cast<size_t>(v0)];
+          const double z0 = retained_material->earth.z[static_cast<size_t>(v0)];
+          const double y1 = retained_material->earth.y[static_cast<size_t>(v1)];
+          const double z1 = retained_material->earth.z[static_cast<size_t>(v1)];
+          const double y2 = retained_material->earth.y[static_cast<size_t>(v2)];
+          const double z2 = retained_material->earth.z[static_cast<size_t>(v2)];
+          for (int q = 0; q < nq; ++q) {
+            double yq, zq;
+            material_point(y0, z0, y1, z1, y2, z2, q, hp3, yq, zq);
+            double* dst = retained_material->ps_quad_w.data() + (et * static_cast<size_t>(nq) + static_cast<size_t>(q)) * 9;
+            if (!retained_material->field->eval_partials_in_triangle(static_cast<int>(et), yq, zq, dst)) {
+              all_ok.store(false, std::memory_order_relaxed);
+              return;
+            }
           }
         }
-      }
-      if (!all_ok) retained_material->ps_quad_w.clear();
+      });
+      if (!all_ok.load(std::memory_order_relaxed)) retained_material->ps_quad_w.clear();
     }
   }
   pkt.work = work;

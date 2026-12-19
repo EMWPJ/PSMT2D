@@ -194,12 +194,13 @@ int invert_nested_mgopt(const Control& control, const std::string& lib_path, Inv
       : (control.model == "ps_support" ? PSGradientPenalty::Support : PSGradientPenalty::Squared);
   const double rms_target = control.rms_target > 0.0 ? control.rms_target : 1.0;
 
-  const double bounded_tau = 1.5 * static_cast<double>(stations.size());
+  const double bounded_h2_tau = 20.0;
+  const double h2_scale = 3.0e-5;
   MgoptDriver driver{
       control, fine_mesh, coarse_mesh, data, freqs, freq_index,
       fine_e, coarse_e, pull_c2f, pull_f2c, ps_f, ps_c, H_f, H_c, req_f, req_c,
       penalty,
-      (penalty != PSGradientPenalty::Squared) || (bounded_tau > 0.0),
+      (penalty != PSGradientPenalty::Squared) || (bounded_h2_tau > 0.0 && h2_scale > 0.0),
       std::log10(control.rho_min),
       std::log10(control.rho_max),
       rms_target,
@@ -229,12 +230,15 @@ int invert_nested_mgopt(const Control& control, const std::string& lib_path, Inv
       /*force_full_freq=*/env_flag_enabled("PSMT2D_FULL_FREQ"),
       /*skin_coarse_factor=*/1.0,
       /*use_band1_lf=*/true,
-      /*h2_scale=*/3.0e-5,
-      /*sens_beta=*/0.5,
-      /*sens_wmin=*/1.0,
+      /*h2_scale=*/h2_scale,
+      /*sens_beta=*/0.70,
+      /*sens_wmin=*/0.08,
       /*sens_wmax=*/12.0,
       /*mass_alpha=*/use_survey_domain ? 8.0 : 1.0,
-      /*bounded_excess_tau=*/bounded_tau,
+      /*bounded_h2_tau=*/bounded_h2_tau,
+      /*tail_anchored_mass=*/true,
+      /*shallow_y_boost=*/3.0,
+      /*shallow_z_scale=*/1.2,
       /*w_tri_f_cached=*/{},
       /*w_tri_c_cached=*/{},
       /*sens_initialized=*/false,

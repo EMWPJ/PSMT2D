@@ -93,12 +93,14 @@ add_library(inv2d STATIC
 
 target_include_directories(inv2d PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${INV2D_EIGEN}")
 
+find_package(Threads REQUIRED)
+
 if(MSVC)
   message(FATAL_ERROR "inv2d requires POSIX dlopen (Linux/macOS/WSL2); native MSVC is not supported.")
 else()
   target_compile_options(inv2d PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3> -Wall -Wextra)
   target_compile_definitions(inv2d PRIVATE $<$<NOT:$<CONFIG:Debug>>:NDEBUG> $<$<NOT:$<CONFIG:Debug>>:EIGEN_NO_DEBUG>)
-  target_link_libraries(inv2d PUBLIC ${CMAKE_DL_LIBS})
+  target_link_libraries(inv2d PUBLIC ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
 add_executable(inv2d_cli src/main.cpp)
