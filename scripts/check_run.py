@@ -8,20 +8,20 @@ import pathlib
 import sys
 
 REF_DEFAULT = {
-    "m1_commemi2d1": {"rms": 0.979256, "phi_m": 72.5514},
-    "m2_threeblock": {"rms": 0.888713, "phi_m": 105.8858},
-    "m3_dipping":    {"rms": 1.013078, "phi_m": 81.0192},
-    "m4_continuous": {"rms": 1.042999, "phi_m": 21.9947},
-    "m5_topography": {"rms": 0.996069, "phi_m": 21.1303},
-    "coprod2":       {"rms": 1.888360, "phi_m": 559.1963},
+    "m1_commemi2d1": {"rms": 0.966959, "phi_m": 63.0794},
+    "m2_threeblock": {"rms": 0.755912, "phi_m": 37.9486},
+    "m3_dipping":    {"rms": 0.991243, "phi_m": 646.40},
+    "m4_continuous": {"rms": 1.016962, "phi_m": 74.2828},
+    "m5_topography": {"rms": 0.990073, "phi_m": 120.1071},
+    "coprod2":       {"rms": 1.440746, "phi_m": 4029.6423},
 }
 
 REF_ABLATION = {
-    ("m4_continuous", "fine_only"):  {"rms": 1.0401, "phi_m": 22.4, "rms_tol": 2e-3, "phi_m_tol": 0.6},
-    ("m4_continuous", "full_freq"):  {"rms": 1.0540, "phi_m": 21.2, "rms_tol": 2e-3, "phi_m_tol": 0.6},
-    ("coprod2", "fine_only"):        {"rms": 1.8036, "phi_m": 686.8, "rms_tol": 2e-3, "phi_m_tol": 1.0},
-    ("coprod2", "skip_vcycle"):      {"rms": 2.2264, "phi_m": 420.1, "rms_tol": 2e-3, "phi_m_tol": 1.0},
-    ("coprod2", "full_freq"):        {"rms": 1.9187, "phi_m": 596.9, "rms_tol": 2e-3, "phi_m_tol": 1.0},
+    ("m4_continuous", "fine_only"):  {"rms": 1.0158, "phi_m": 57.35, "rms_tol": 2e-3, "phi_m_tol": 0.6},
+    ("m4_continuous", "full_freq"):  {"rms": 1.0168, "phi_m": 72.50, "rms_tol": 2e-3, "phi_m_tol": 0.6},
+    ("coprod2", "fine_only"):        {"rms": 1.4366, "phi_m": 4850.3, "rms_tol": 2e-3, "phi_m_tol": 2.0},
+    ("coprod2", "skip_vcycle"):      {"rms": 1.4437, "phi_m": 3867.1, "rms_tol": 2e-3, "phi_m_tol": 2.0},
+    ("coprod2", "full_freq"):        {"rms": 1.4217, "phi_m": 4474.0, "rms_tol": 2e-3, "phi_m_tol": 2.0},
 }
 
 

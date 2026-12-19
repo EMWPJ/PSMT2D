@@ -6,13 +6,13 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
 
 ## Repository Layout
 
-- `psmt2d_fwd/`: C++14 shared library (`libpsmt2d_fwd`) implementing mixed-order $P_2/P_4$ FEM forward modeling with 100-point composite sub-triangle quadrature, decoupled TE and earth-only TM complex-symmetric sparse systems, discrete adjoint ($J^\top v$), and frequency-selected tangent ($J v$) operators. Dense element contractions use Eigen; sparse linear solves use Intel MKL PARDISO (`mtype = 6`).
-  - `include/psmt2d/psmt2d_c_api.h`: Public 14-symbol C ABI for session lifecycle, forward evaluation, adjoint, and JVP.
+- `psmt2d_fwd/`: C++14 shared library (`libpsmt2d_fwd`) implementing mixed-order $P_2/P_4$ FEM forward modeling with 100-point composite sub-triangle quadrature, decoupled TE and earth-only TM complex-symmetric sparse systems, discrete adjoint ($J^\top v$), and frequency-selected tangent ($J v$) operators. Dense element contractions use Eigen; sparse linear solves use pluggable `ISparseSolverBackend` backends (SuiteSparse UMFPACK default on native `arm64`/Linux, optional MUMPS or Intel oneMKL PARDISO, built-in Eigen `SparseLU` fallback).
+  - `include/psmt2d/psmt2d_c_api.h`: Public `mt2d_*` C ABI for session lifecycle, in-memory conductivity transfer, forward evaluation, adjoint, and JVP.
+  - `include/psmt2d/sparse_solver_backend.hpp` & `src/sparse_solver_*.cpp`: Pluggable direct solver backends (UMFPACK, MUMPS, MKL PARDISO, Eigen `SparseLU`).
   - `include/psmt2d/fem_basis.hpp`: $P_2/P_4$ reference shape functions, 1D layered half-space boundary conditions, and Eigen GEMM wrappers.
-  - `include/psmt2d/pardiso_handle.hpp`: Complex-symmetric PARDISO handle and CSR/DOF mapping utilities.
   - `include/psmt2d/solver_session.hpp`: `SolverSession` state and quadrature-cache structures.
-  - `src/mesh_and_material.cpp`: SIGQ2/SACC2 binary I/O, mixed $P_2/P_4$ DOF numbering, master-slave edge constraints, CSR assembly patterns, and element matrices.
-  - `src/forward_solve.cpp`: TE/TM sparse assembly, PARDISO symbolic/numeric solves, and station response extraction.
+  - `src/mesh_and_material.cpp`: In-memory & SIGQ2/SACC2 material loading, mixed $P_2/P_4$ DOF numbering, master-slave edge constraints, CSR assembly patterns, and element matrices.
+  - `src/forward_solve.cpp`: TE/TM sparse assembly, parallel per-frequency direct solves, and station response extraction.
   - `src/adjoint_tangent.cpp`: Lazy 1 GB forward-field quadrature cache, earth-only discrete adjoint ($J^\top v$), and frequency-selected JVP ($J v$).
   - `src/c_api.cpp`: Thin `extern "C"` bridge delegating to `SolverSession`.
 - `inv2d/`: C++14 inversion library and CLI (`inv2d`, `inv2d_synth`, `inv2d_imprint`, `inv2d_unit_tests`, `inv2d_regularization_unit`) implementing Powell-Sabin $C^1$ interpolation and global/survey regularization, exact multilevel prolongation/restriction, automatic $\lambda_0$ scaling, and nested MG/Opt Gauss-Newton-CG optimization.
@@ -84,22 +84,22 @@ Each case defaults to strict single-core serial mode (`OMP_NUM_THREADS=1`, `MKL_
 python3 scripts/check_run.py m1_commemi2d1
 mv examples/m1_commemi2d1/out examples/m1_commemi2d1/out_t1
 
-# Frequency-level parallel run (e.g., 8 threads: 2.46x wall / 4.84x freq-kernel on M1;
-# 2.59x on M5 Topo, 2.46x on COPROD2, 2.50x on M2)
+# Frequency-level parallel run (v3.2 native arm64 UMFPACK, 8 threads: 4.18x wall / 5.50x freq-kernel on M1;
+# 4.68x on M5 Topo, 4.44x on COPROD2 orig, 4.46x on M2; 4.53x-5.41x at 12-13 threads)
 ./examples/run_case.sh m1_commemi2d1 --threads 8
 python3 scripts/check_run.py m1_commemi2d1
 ```
 
-Available default cases (`python3 scripts/check_run.py <case>` verifies default configurations):
+Available default cases (`python3 scripts/check_run.py <case>` verifies `v3.2` default configurations):
 
 | Case | Description | Fine / Coarse Earth Verts (Total Air+Earth) | Expected Final RMS | Expected $\Phi_m$ | Fine / Coarse Fwds |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `m1_commemi2d1` | COMMEMI 2D-1 resistive/conductive blocks | 7,053 / 1,385 (12,283 / 1,988) | 0.9793 | 72.55 | 3 / 27 |
-| `m2_threeblock` | Three-block resistivity model | 8,113 / 1,473 (13,358 / 1,622) | 0.8887 | 105.89 | 3 / 27 |
-| `m3_dipping` | Dipping conductive fault | 4,957 / 578 (5,177 / 666) | 1.0131 | 81.02 | 21 / 27 |
-| `m4_continuous` | Smooth continuous-gradient medium | 4,957 / 578 (5,177 / 666) | 1.0430 | 21.99 | 17 / 14 |
-| `m5_topography` | 1.2 km ridge-valley 2D topography | 4,874 / 586 (5,133 / 679) | 0.9961 | 21.13 | 17 / 17 |
-| `coprod2` | COPROD2 field MT dataset (Saskatchewan) | 7,434 / 1,994 (8,164 / 2,364) | 1.8884 | 559.20 | 36 / 41 |
+| `m1_commemi2d1` | COMMEMI 2D-1 resistive/conductive blocks | 7,053 / 1,385 (12,283 / 1,988) | 0.9670 | 63.08 | 8 / 19 |
+| `m2_threeblock` | Three-block resistivity model | 8,113 / 1,473 (13,358 / 1,622) | 0.7559 | 37.95 | 6 / 17 |
+| `m3_dipping` | Dipping conductive fault | 4,957 / 578 (5,177 / 666) | 0.9912 | 646.40 | 44 / 36 |
+| `m4_continuous` | Smooth continuous-gradient medium | 4,957 / 578 (5,177 / 666) | 1.0170 | 74.28 | 32 / 22 |
+| `m5_topography` | 1.2 km ridge-valley 2D topography | 4,874 / 586 (5,133 / 679) | 0.9901 | 120.11 | 21 / 15 |
+| `coprod2` | COPROD2 field MT dataset (Saskatchewan) | 7,434 / 1,994 (8,164 / 2,364) | 1.4407 | 4,029.64 | 37 / 35 |
 
 To plot the recovered resistivity section:
 
@@ -242,7 +242,7 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 ## Verified Build & Benchmark Environment
 
 - **Workstation**: Apple M5 Pro (18-core ARM64 CPU, 48 GB RAM), macOS 27.0.1
-- **PSMT2D-MGOpt binary**: `x86_64` Mach-O executable (AppleClang 21.0.0, CMake 4.0.2, **Eigen 5.0.1**, **Intel oneAPI MKL 2023.2.2** `libmkl_rt.2.dylib`, PARDISO complex-symmetric `mtype = 6`), executed under Rosetta 2 with `MKL_THREADING_LAYER=SEQUENTIAL`
+- **PSMT2D-MGOpt binary (`v3.2`)**: Native `arm64` Mach-O executable (AppleClang 21.0.0, CMake 4.0.2, **Eigen 5.0.1**, **SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` with built-in Eigen `SparseLU` fallback; zero Rosetta 2 translation required; optional MUMPS and Intel oneMKL PARDISO backends remain supported)
 - **SimPEG baseline & post-processing**: Native `arm64` Python 3.13.12, NumPy 2.4.6, SciPy 1.17.1, Matplotlib 3.10.8, `discretize` 0.12.0, SimPEG 0.25.2, `pymatsolver` 0.4.0 (`RobustMumps`)
 
 See [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md) for full checksums, verification criteria, and benchmark provenance.

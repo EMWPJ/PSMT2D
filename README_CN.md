@@ -6,13 +6,13 @@
 
 ## 目录与模块结构
 
-- `psmt2d_fwd/`：C++14 共享库（`libpsmt2d_fwd`），实现混合阶 $P_2/P_4$ 有限元正演、100 点复合子三角形数值积分、TE（全内点）与 TM（仅地下内点）解耦复对称稀疏求解、离散伴随（$J^\top v$）及频率筛选切线性算子（$J v$）。稠密单元矩阵运算使用 Eigen，稀疏线性求解使用 Intel MKL PARDISO（`mtype = 6`）。
-  - `include/psmt2d/psmt2d_c_api.h`：完整 14 符号公共 C ABI 接口（会话生命周期、正演、伴随与 JVP）。
+- `psmt2d_fwd/`：C++14 共享库（`libpsmt2d_fwd`），实现混合阶 $P_2/P_4$ 有限元正演、100 点复合子三角形数值积分、TE（全内点）与 TM（仅地下内点）解耦复对称稀疏求解、离散伴随（$J^\top v$）及频率筛选切线性算子（$J v$）。稠密单元矩阵运算使用 Eigen，稀疏线性求解采用可插拔 `ISparseSolverBackend` 后端（原生 `arm64`/Linux 默认 SuiteSparse UMFPACK，可选 MUMPS 或 Intel oneMKL PARDISO，内置 Eigen `SparseLU` 兜底）。
+  - `include/psmt2d/psmt2d_c_api.h`：公共 `mt2d_*` C ABI 接口（会话生命周期、内存直传电导率、正演、伴随与 JVP）。
+  - `include/psmt2d/sparse_solver_backend.hpp` 与 `src/sparse_solver_*.cpp`：可插拔稀疏直接求解后端（UMFPACK、MUMPS、MKL PARDISO、Eigen `SparseLU`）。
   - `include/psmt2d/fem_basis.hpp`：$P_2/P_4$ 参考单元形函数、一维层状半空间边界场与 Eigen GEMM 封装。
-  - `include/psmt2d/pardiso_handle.hpp`：复对称 PARDISO 求解句柄与 CSR/自由度映射工具。
   - `include/psmt2d/solver_session.hpp`：`SolverSession` 会话状态与积分点正演场缓存结构。
-  - `src/mesh_and_material.cpp`：SIGQ2/SACC2 二进制读写、混合阶 $P_2/P_4$ 自由度编号、主从边约束、CSR 稀疏图与单元矩阵预计算。
-  - `src/forward_solve.cpp`：TE/TM 稀疏刚度阵组装、PARDISO 符号/数值分解求解与测站响应提取。
+  - `src/mesh_and_material.cpp`：内存直传与 SIGQ2/SACC2 物性加载、混合阶 $P_2/P_4$ 自由度编号、主从边约束、CSR 稀疏图与单元矩阵预计算。
+  - `src/forward_solve.cpp`：TE/TM 稀疏刚度阵组装、跨频点并行直接求解与测站响应提取。
   - `src/adjoint_tangent.cpp`：1 GB 惰性正演场缓存、仅地下单元离散伴随（$J^\top v$）与频率重要性筛选切线性（$J v$）。
   - `src/c_api.cpp`：薄层 `extern "C"` 桥接接口，直接委托给 `SolverSession`。
 - `inv2d/`：C++14 反演核心库与命令行程序（`inv2d`、`inv2d_synth`、`inv2d_imprint`、`inv2d_unit_tests`、`inv2d_regularization_unit`），实现 Powell-Sabin $C^1$ 插值与全域/测区正则化、精确双网格延拓/伴随限制、自动 $\lambda_0$ 标定与嵌套 MG/Opt 高斯-牛顿-CG 优化。
@@ -84,22 +84,22 @@ ctest --test-dir build --output-on-failure
 python3 scripts/check_run.py m1_commemi2d1
 mv examples/m1_commemi2d1/out examples/m1_commemi2d1/out_t1
 
-# 跨频点多线程并行运行（如 8 线程：M1 端到端 2.46x / 频点核 4.84x；
-# M5 地形 2.59x，COPROD2 2.46x，M2 2.50x）
+# 跨频点多线程并行运行（v3.2 原生 arm64 UMFPACK，8 线程：M1 端到端 4.18x / 频点核 5.50x；
+# M5 地形 4.68x，COPROD2 原始 4.44x，M2 4.46x；12-13 线程达 4.53x-5.41x）
 ./examples/run_case.sh m1_commemi2d1 --threads 8
 python3 scripts/check_run.py m1_commemi2d1
 ```
 
-内置默认算例一览（`python3 scripts/check_run.py <case>` 校验默认配置）：
+内置默认算例一览（`python3 scripts/check_run.py <case>` 校验 `v3.2` 默认配置）：
 
 | 算例 | 说明 | 细 / 粗地下顶点（含空气总顶点数） | 预期最终 RMS | 预期 $\Phi_m$ | 细 / 粗正演次数 |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `m1_commemi2d1` | COMMEMI 2D-1 低阻棱柱模型 | 7,053 / 1,385（12,283 / 1,988） | 0.9793 | 72.55 | 3 / 27 |
-| `m2_threeblock` | 经典三块体模型 | 8,113 / 1,473（13,358 / 1,622） | 0.8887 | 105.89 | 3 / 27 |
-| `m3_dipping` | 倾斜低阻断层模型 | 4,957 / 578（5,177 / 666） | 1.0131 | 81.02 | 21 / 27 |
-| `m4_continuous` | 光滑连续梯度介质模型 | 4,957 / 578（5,177 / 666） | 1.0430 | 21.99 | 17 / 14 |
-| `m5_topography` | 1.2 km 山脊-河谷二维地形模型 | 4,874 / 586（5,133 / 679） | 0.9961 | 21.13 | 17 / 17 |
-| `coprod2` | COPROD2 实测剖面（萨斯喀彻温） | 7,434 / 1,994（8,164 / 2,364） | 1.8884 | 559.20 | 36 / 41 |
+| `m1_commemi2d1` | COMMEMI 2D-1 低阻棱柱模型 | 7,053 / 1,385（12,283 / 1,988） | 0.9670 | 63.08 | 8 / 19 |
+| `m2_threeblock` | 经典三块体模型 | 8,113 / 1,473（13,358 / 1,622） | 0.7559 | 37.95 | 6 / 17 |
+| `m3_dipping` | 倾斜低阻断层模型 | 4,957 / 578（5,177 / 666） | 0.9912 | 646.40 | 44 / 36 |
+| `m4_continuous` | 光滑连续梯度介质模型 | 4,957 / 578（5,177 / 666） | 1.0170 | 74.28 | 32 / 22 |
+| `m5_topography` | 1.2 km 山脊-河谷二维地形模型 | 4,874 / 586（5,133 / 679） | 0.9901 | 120.11 | 21 / 15 |
+| `coprod2` | COPROD2 实测剖面（萨斯喀彻温） | 7,434 / 1,994（8,164 / 2,364） | 1.4407 | 4,029.64 | 37 / 35 |
 
 绘制反演电阻率剖面：
 
@@ -242,7 +242,7 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 ## 已验证的构建与基准环境
 
 - **工作站**：Apple M5 Pro（18 核 ARM64 CPU，48 GB 内存），macOS 27.0.1
-- **PSMT2D-MGOpt 二进制**：`x86_64` Mach-O 可执行文件（AppleClang 21.0.0、CMake 4.0.2、**Eigen 5.0.1**、**Intel oneAPI MKL 2023.2.2** `libmkl_rt.2.dylib`，PARDISO 复对称 `mtype = 6`），在 Rosetta 2 下以 `MKL_THREADING_LAYER=SEQUENTIAL` 运行
+- **PSMT2D-MGOpt 二进制（`v3.2`）**：原生 `arm64` Mach-O 可执行文件（AppleClang 21.0.0、CMake 4.0.2、**Eigen 5.0.1**、**SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` 并内置 Eigen `SparseLU` 兜底，无需 Rosetta 2 转译；仍兼容可选 MUMPS 与 Intel oneMKL PARDISO 后端）
 - **SimPEG 基线与后处理**：原生 `arm64` Python 3.13.12、NumPy 2.4.6、SciPy 1.17.1、Matplotlib 3.10.8、`discretize` 0.12.0、SimPEG 0.25.2、`pymatsolver` 0.4.0（`RobustMumps`）
 
 完整校验和、验收容差与算例来源说明见 [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md)。
