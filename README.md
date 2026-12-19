@@ -26,12 +26,16 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
 
 ## Dependencies & Platform Support
 
-- **Operating System & CPU**: POSIX Linux, macOS, or Windows WSL2 on **`x86_64` CPUs** (or Apple Silicon macOS under Rosetta 2, required by Intel oneMKL; native `arm64` Linux and Windows MSVC are unsupported and MSVC is rejected by both `psmt2d_fwd/CMakeLists.txt` and `inv2d/CMakeLists.txt`). Native Linux `x86_64` GCC + Intel MKL builds and M1 verification are continuously tested via GitHub Actions (`.github/workflows/ci.yml`).
-- **Memory**: $\ge 4\,\mathrm{GiB}$ RAM for $\le 20$ frequencies ($2.1\text{--}2.9\,\mathrm{GiB}$ peak RSS on M1/M4/M5); $\ge 8\,\mathrm{GiB}$ recommended for broadband $\ge 25$-frequency profiles ($4.2\text{--}4.4\,\mathrm{GiB}$ peak RSS at 8 threads on COPROD2/M2).
+- **Operating System & CPU**: POSIX Linux, macOS (`arm64` Apple Silicon or `x86_64`), or Windows WSL2 (native Windows MSVC is unsupported and rejected by CMake). On Apple Silicon macOS, native `arm64` builds using SuiteSparse UMFPACK or MUMPS run without Rosetta 2; `x86_64` builds with Intel oneMKL PARDISO remain supported on Intel Linux/macOS and under Rosetta 2.
+- **Memory**: $\ge 4\,\mathrm{GiB}$ RAM for $\le 20$ frequencies ($1.4\text{--}3.1\,\mathrm{GiB}$ peak RSS on M1/M4/M5); $\ge 8\,\mathrm{GiB}$ recommended for broadband $\ge 25$-frequency profiles ($3.6\text{--}6.3\,\mathrm{GiB}$ peak RSS at 8–12 threads on COPROD2/M2).
 - **C++14 compiler**: GCC >= 7, Clang >= 10, or AppleClang.
 - **CMake**: >= 3.20.
 - **Eigen**: Header-only Eigen >= 3.4 (tested with **Eigen 5.0.1** on workstation and **3.4.0** in Linux CI, MPL-2.0).
-- **Intel oneAPI MKL**: `libmkl_rt` for PARDISO (tested with **Intel oneAPI MKL 2023.2.2** on workstation and **2026.2.2** in Linux CI, free runtime distribution).
+- **Sparse Direct Linear Solver Backends** (pluggable via `ISparseSolverBackend`; CMake validates target architecture on macOS and guards against dual `libomp.dylib` conflicts):
+  - **SuiteSparse UMFPACK** (`libumfpack`, default open-source backend on native `arm64` / Linux without MKL; fastest on Apple Silicon with `UMFPACK_STRATEGY_SYMMETRIC`).
+  - **Intel oneAPI MKL PARDISO** (`libmkl_rt`, optional on `x86_64`; complex-symmetric `mtype = 6`).
+  - **MUMPS** (`libzmumps_seq`, optional complex-symmetric `SYM = 2` with METIS; lowest Peak RSS profile).
+  - **Eigen `SparseLU`**: Always-available header-only fallback requiring zero external solver libraries.
 - **Python 3**:
   - Automated run verification (`scripts/check_run.py` without `--plot`): Python 3 standard library only.
   - Section plotting (`scripts/check_run.py --plot`): `numpy`, `matplotlib`.
@@ -42,22 +46,30 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
 
 ## Building
 
-Linux or x86_64 macOS (continuously verified on native Linux `x86_64` in `.github/workflows/ci.yml`: `ubuntu-latest`, 4-vCPU Intel Xeon Platinum 8573C, GCC 15.2.0, Eigen 3.4.0, Intel oneMKL 2026.2.2 — assertion-backed CTest `inv2d_unit_tests` + `inv2d_regularization_unit`, quadrature assertions, live C ABI discrete adjoint `<Jv,w> == <v,J^Tw>` `rel_err = 9.16e-14`, and M1 serial `30.6 s` / 4-thread `24.5 s`, peak RSS `1.99` / `2.43 GiB`, exact 6-digit `RMS=0.979256`, `Phi_m=72.5514`):
+Native `arm64` macOS (Apple Silicon, zero-flag auto-detection selects SuiteSparse UMFPACK when installed, e.g., `brew install suite-sparse eigen`):
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMKL_ROOT=/path/to/mkl
-cmake --build build -j4
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j8
 ctest --test-dir build --output-on-failure
 ```
 
-Apple Silicon macOS (using an x86_64 conda MKL installation under Rosetta 2):
+Native `arm64` macOS or Linux with MUMPS (`SYM = 2` low-memory backend):
 
 ```bash
-cmake -S . -B build \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-  -DMKL_ROOT=/path/to/x86_64/mkl
-cmake --build build -j4
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DMUMPS_ROOT=/path/to/mumps -DPSMT2D_DEFAULT_SOLVER=mumps
+cmake --build build -j8
+ctest --test-dir build --output-on-failure
+```
+
+Linux `x86_64` or macOS `x86_64` with Intel oneMKL PARDISO:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMKL_ROOT=/path/to/mkl
+# On Apple Silicon targeting x86_64 under Rosetta 2, add: -DCMAKE_OSX_ARCHITECTURES=x86_64
+cmake --build build -j8
+ctest --test-dir build --output-on-failure
 ```
 
 ## Running the Benchmarks

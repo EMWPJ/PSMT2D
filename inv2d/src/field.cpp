@@ -223,6 +223,24 @@ bool Field::value_at(double y, double z, double& value) const {
   }
   return false;
 }
+bool Field::eval_partials_in_triangle(int tri, double y, double z, double dv[9]) const {
+  if (tri < 0 || tri >= static_cast<int>(data_->tri.size())) throw std::invalid_argument("index");
+  const std::vector<Micro>& ms = data_->tri[static_cast<size_t>(tri)];
+  for (size_t i = 0; i < ms.size(); ++i) {
+    const Micro& u = ms[i];
+    const P2 d{y - u.A.y, z - u.A.z};
+    const P2 ba = sub(u.B, u.A);
+    const P2 ca = sub(u.C, u.A);
+    const double bt = cross(d, ca) / u.det;
+    const double gm = cross(ba, d) / u.det;
+    const double al = 1.0 - bt - gm;
+    const double eps = 1e-8;
+    if (al < -eps || bt < -eps || gm < -eps) continue;
+    micro_partials(u, al, bt, gm, dv);
+    return true;
+  }
+  return false;
+}
 bool Field::add_value_deriv(int tri, double y, double z, const std::vector<std::vector<GradientColumn>>& jac,
                             std::vector<double>& dm, double scale) const {
   if (tri < 0 || tri >= static_cast<int>(data_->tri.size())) throw std::invalid_argument("index");

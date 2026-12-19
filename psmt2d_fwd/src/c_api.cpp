@@ -27,8 +27,7 @@ int mt2d_hp3_adjoint_version(void) { return 2; }
 
 int mt2d_solver_available(const char* name) {
   try {
-    if (!name) return 0;
-    return std::strcmp(name, "pardiso") == 0 ? 1 : 0;
+    return psmt2d::sparse_solver_backend_available(name) ? 1 : 0;
   } catch (...) {
     return 0;
   }
@@ -65,8 +64,70 @@ void mt2d_set_freq_threads(int nthreads) {
 
 void mt2d_session_close(void) {
   try {
-    psmt2d::session().release_pardiso();
+    auto& s = psmt2d::session();
+    s.release_pardiso();
+    s.ext_bary = nullptr;
+    s.ext_qweight = nullptr;
+    s.ext_qsigma = nullptr;
+    s.ext_station_sigma = nullptr;
+    s.ext_nt = 0;
+    s.ext_nq = 0;
+    s.ext_nv = 0;
   } catch (...) {
+  }
+}
+
+void mt2d_set_material_mem(const double* bary, const double* qweight,
+                           const double* qsigma, int nt, int nq,
+                           const double* station_sigma, int nv) {
+  try {
+    auto& s = psmt2d::session();
+    if (!qsigma || !station_sigma || nt <= 0 || nq <= 0 || nv <= 0) {
+      s.ext_bary = nullptr;
+      s.ext_qweight = nullptr;
+      s.ext_qsigma = nullptr;
+      s.ext_station_sigma = nullptr;
+      s.ext_nt = 0;
+      s.ext_nq = 0;
+      s.ext_nv = 0;
+    } else {
+      s.ext_bary = bary;
+      s.ext_qweight = qweight;
+      s.ext_qsigma = qsigma;
+      s.ext_station_sigma = station_sigma;
+      s.ext_nt = nt;
+      s.ext_nq = nq;
+      s.ext_nv = nv;
+    }
+  } catch (...) {
+  }
+}
+
+void mt2d_set_response_mem_only(int on) {
+  try {
+    psmt2d::session().response_mem_only = (on != 0);
+  } catch (...) {
+  }
+}
+
+int mt2d_get_station_responses(double* out_resp, int max_doubles,
+                               int* out_nfreq, int* out_nstat,
+                               int* out_ndof, int* out_n2, int* out_n4, int* out_factors) {
+  try {
+    const auto& s = psmt2d::session();
+    if (out_nfreq) *out_nfreq = s.last_nfreq;
+    if (out_nstat) *out_nstat = s.last_nstat;
+    if (out_ndof) *out_ndof = s.last_ndof;
+    if (out_n2) *out_n2 = s.last_n2;
+    if (out_n4) *out_n4 = s.last_n4;
+    if (out_factors) *out_factors = s.last_factors;
+    if (!out_resp) return 0;
+    const size_t need = static_cast<size_t>(s.last_nfreq) * static_cast<size_t>(s.last_nstat) * 5;
+    if (need == 0 || s.last_resp.size() < need || max_doubles < static_cast<int>(need)) return 1;
+    std::memcpy(out_resp, s.last_resp.data(), need * sizeof(double));
+    return 0;
+  } catch (...) {
+    return 1;
   }
 }
 

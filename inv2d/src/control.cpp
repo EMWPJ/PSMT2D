@@ -125,6 +125,7 @@ bool read_control(const std::string& path, Control& out, std::string& error) {
     } else if (key == "regularization_domain") {
       if (val != "global" && val != "survey") { error = "regularization_domain must be global or survey"; return false; }
       c.regularization_domain = val;
+      c.regularization_domain_explicit = true;
     } else if (key == "regularization_field") {
       if (val != "ps" && val != "p1") { error = "regularization_field must be ps or p1"; return false; }
       c.regularization_field = val;

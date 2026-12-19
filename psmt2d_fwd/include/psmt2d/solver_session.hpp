@@ -6,7 +6,7 @@
 #define PSMT2D_SOLVER_SESSION_HPP
 
 #include "psmt2d/fem_basis.hpp"
-#include "psmt2d/pardiso_handle.hpp"
+#include "psmt2d/sparse_solver.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -66,6 +66,15 @@ struct CachedGroupU {
     tm_ready = false;
     nfreq = 0;
   }
+
+  void release() {
+    te_ready = false;
+    tm_ready = false;
+    nfreq = 0;
+    std::vector<double>().swap(u_te);
+    std::vector<double>().swap(u_tm_xi);
+    std::vector<double>().swap(u_tm_et);
+  }
 };
 
 struct ScatterEntry {
@@ -96,7 +105,31 @@ class SolverSession {
   std::vector<double> station_sigma;
   std::vector<double> bary, qweight, qsigma;
 
-  // Raw mesh byte buffers for fast unchanged-mesh detection across inversion steps.
+  // Optional non-owning in-memory HP3 material payload (bypasses SIGQ/SACC disk I/O).
+  const double* ext_bary = nullptr;
+  const double* ext_qweight = nullptr;
+  const double* ext_qsigma = nullptr;
+  const double* ext_station_sigma = nullptr;
+  int ext_nt = 0, ext_nq = 0, ext_nv = 0;
+
+  // Optional in-memory station response output buffer (bypasses per-freq disk writes).
+  bool response_mem_only = false;
+  std::vector<double> last_resp;
+  int last_nfreq = 0, last_nstat = 0, last_ndof = 0, last_n2 = 0, last_n4 = 0, last_factors = 0;
+
+  // Fast stat-based + raw-byte unchanged-mesh detection across inversion steps.
+  struct FileSig {
+    long long mtime_sec = 0;
+    long long mtime_nsec = 0;
+    long long size = -1;
+    long long ino = -1;
+    bool operator==(const FileSig& o) const {
+      return size >= 0 && size == o.size && ino == o.ino &&
+             mtime_sec == o.mtime_sec && mtime_nsec == o.mtime_nsec;
+    }
+  };
+  std::string cached_base, cached_ord_path;
+  FileSig sig_node, sig_ele, sig_ord;
   std::string raw_node, raw_ele, raw_ord;
   bool geom_cached = false;
 
@@ -119,8 +152,14 @@ class SolverSession {
   // Precomputed element matrices: S (stiffness), Sinv (1/sigma stiffness), M (mass), Msig (sigma mass).
   std::vector<double> elem_S, elem_Sinv, elem_M, elem_Msig;
 
+  // Frequency-independent real CSR value arrays (eliminates per-frequency element scatter):
+  // TE: A(w) = csr_Msig_te + i/(w*mu0) * csr_S_te; TM: A(w) = csr_Sinv_tm - i*(w*mu0) * csr_M_tm.
+  std::vector<double> csr_S_te, csr_M_tm, csr_Msig_te, csr_Sinv_tm;
+  std::vector<int> bc_elems_te, bc_elems_tm;
+
   // Decoupled TE (all interior DOFs) and TM (earth-only interior DOFs) sparse solvers.
-  PardisoHandle p_te, p_tm;
+  SparseSolverBank p_te, p_tm;
+  std::string solver_name;
   int opt_iparm1 = 2, opt_iparm7 = 0, opt_iparm20 = 1;
 
   std::vector<std::vector<ScatterEntry>> elem_upper_scatter_te, elem_upper_scatter_tm;
@@ -132,9 +171,12 @@ class SolverSession {
   bool keep_factors = false;
   int freq_threads = 1;  // Frequency-level parallelism (PSMT2D_FREQ_THREADS)
 
-  // Reusable tiled-GEMM scratch buffers and lazy forward-field cache.
-  std::vector<double> scr_A, scr_B, scr_C, scr_D, scr_E, scr_F;
+  // Reusable adjoint/JVP nodal workspaces and lazy forward-field cache.
+  std::vector<std::vector<Complex>> ws_lam0, ws_lam1, ws_r0, ws_r1;
+  std::vector<int> ws_jvp_nz_idx;
+  std::vector<double> ws_jvp_k_te, ws_jvp_k_tm;
   CachedGroupU cache_p2, cache_p4u;
+  int u_cache_uses = 0;
   bool allow_u_cache = true;
 
   std::string out_dir;
@@ -158,8 +200,12 @@ class SolverSession {
         std::chrono::steady_clock::now().time_since_epoch()).count();
   }
 
-  // Dynamic work-stealing parallel-for over [0, count). When nthreads <= 1 or count <= 1,
-  // executes strictly serially on the calling thread with zero overhead.
+  // Externally linked persistent thread-pool dispatcher (defined in forward_solve.cpp).
+  static void parallel_for_index_impl(int count, int nthreads,
+                                      void (*fn)(int, void*), void* ctx);
+
+  // Dynamic work-stealing parallel-for over [0, count) backed by a persistent worker team.
+  // When nthreads <= 1 or count <= 1, executes strictly serially on the calling thread.
   template <typename Func>
   static void parallel_for_index(int count, int nthreads, Func&& fn) {
     if (count <= 0) return;
@@ -168,30 +214,11 @@ class SolverSession {
       for (int i = 0; i < count; ++i) fn(i);
       return;
     }
-    std::atomic<int> next_idx(0);
-    std::atomic<bool> has_error(false);
-    std::mutex err_mtx;
-    std::exception_ptr first_err = nullptr;
-    std::vector<std::thread> workers;
-    workers.reserve(static_cast<size_t>(nworkers));
-    for (int w = 0; w < nworkers; ++w) {
-      workers.emplace_back([&]() {
-        MKL_Set_Num_Threads_Local(1);
-        try {
-          while (!has_error.load(std::memory_order_relaxed)) {
-            const int idx = next_idx.fetch_add(1, std::memory_order_relaxed);
-            if (idx >= count) break;
-            fn(idx);
-          }
-        } catch (...) {
-          has_error.store(true, std::memory_order_relaxed);
-          std::lock_guard<std::mutex> lk(err_mtx);
-          if (!first_err) first_err = std::current_exception();
-        }
-      });
-    }
-    for (auto& th : workers) th.join();
-    if (first_err) std::rethrow_exception(first_err);
+    auto* fn_ptr = &fn;
+    parallel_for_index_impl(
+        count, nworkers,
+        [](int idx, void* ctx) { (*static_cast<decltype(fn_ptr)>(ctx))(idx); },
+        static_cast<void*>(fn_ptr));
   }
 
   void release_pardiso();
@@ -200,7 +227,7 @@ class SolverSession {
   // Mesh & material loading (mesh_and_material.cpp)
   bool load_mesh_and_material(const std::string& base);
   bool build_geometry();
-  void build_csr_and_scatter(PardisoHandle& ph, bool earth_only,
+  void build_csr_and_scatter(SparseSolverBank& ph, bool earth_only,
                              std::vector<std::vector<ScatterEntry>>& upper_scatter,
                              std::vector<std::vector<BcEntry>>& bc_entries);
   void compute_material_matrices_eigen(const std::vector<int>& ids, int nloc, int nsym,
@@ -212,6 +239,9 @@ class SolverSession {
   // Forward assembly, solve, and station extraction (forward_solve.cpp)
   Complex eval_bc(double y, double z, double omega, bool is_te) const;
   int run_freqs(const char* config_path, const double* freqs, int nfreq);
+  bool compute_station_outputs_mem(int f, double omega, bool do_te, bool do_tm,
+                                   const std::vector<Complex>& u0,
+                                   const std::vector<Complex>& u1);
   bool write_station_outputs(const std::string& dir, double freq, double omega,
                              bool do_te, bool do_tm,
                              const std::vector<Complex>& u0,
@@ -227,27 +257,24 @@ class SolverSession {
   void ensure_u_cache_tm(const std::vector<int>& earth_ids, int nloc,
                          const std::vector<double>& ref_Dxi_T,
                          const std::vector<double>& ref_Deta_T, CachedGroupU& cache);
-  void adjoint_contract_eigen(const std::vector<int>& earth_ids, int nloc,
-                              const std::vector<double>& ref_N_T,
-                              const std::vector<double>& ref_Dxi_T,
-                              const std::vector<double>& ref_Deta_T,
-                              CachedGroupU& cache,
+  void adjoint_contract_eigen(const std::vector<int>& earth_ids, int nloc, int nsym,
+                              const std::vector<double>& ref_NN,
+                              const std::vector<double>& ref_G00,
+                              const std::vector<double>& ref_G01,
+                              const std::vector<double>& ref_G11,
                               const std::vector<int>& act0, const std::vector<int>& act1,
                               const std::vector<std::vector<Complex>>& lam0,
                               const std::vector<std::vector<Complex>>& lam1,
-                              const int* bands, double* const* dquad_out);
+                              const int* bands, int count, double* const* dquad_out);
   bool survey_adjoint_bands(const double* draw, int nstat, int nfreq,
                             const int* bands, int count,
                             double* const* dquad_out, int nquad_in,
                             double* const* dvert_out, int nvert_in);
-  void jvp_rhs_eigen(const std::vector<int>& earth_ids, int nloc,
-                     const std::vector<double>& ref_N,
-                     const std::vector<double>& ref_N_T,
-                     const std::vector<double>& ref_Dxi,
-                     const std::vector<double>& ref_Dxi_T,
-                     const std::vector<double>& ref_Deta,
-                     const std::vector<double>& ref_Deta_T,
-                     CachedGroupU& cache,
+  void jvp_rhs_eigen(const std::vector<int>& earth_ids, int nloc, int nsym,
+                     const std::vector<double>& ref_NN,
+                     const std::vector<double>& ref_G00,
+                     const std::vector<double>& ref_G01,
+                     const std::vector<double>& ref_G11,
                      const double* dquad,
                      const std::vector<int>& act0, const std::vector<int>& act1,
                      std::vector<std::vector<Complex>>& r0,

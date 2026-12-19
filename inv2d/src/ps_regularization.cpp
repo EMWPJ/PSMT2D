@@ -106,10 +106,11 @@ Integral adaptive_integral(const V3&cx,const V3&cz,const std::array<Eigen::Vecto
  out.add(adaptive_integral(cx,cz,{{ab,bc,ac}},low,high,tol,penalty,depth+1));return out;
 }
 // Geometry-only weighted mass moments in the production PS microtriangle.
-// Positive quadrature weights preserve PSD; cache once before optimization.
+// Positive fixed-order quadrature weights preserve PSD and avoid adaptive stalls
+// across C0 topographic polyline kinks; cache once before optimization.
 struct SurveyMass {
  const PSSurveyDomain& survey; double length,zmax;
- const std::vector<Q>& low;const std::vector<Q>& high;double tolerance;
+ const std::vector<Q>& quad;
  Eigen::Vector2d origin,axis_s,axis_t;
  double weight(const Eigen::Vector2d&point)const {
   const auto&x=survey.survey_x;const auto&z=survey.survey_z;
@@ -133,16 +134,15 @@ struct SurveyMass {
   return result.selfadjointView<Eigen::Lower>();
  }
  M6 integral(const std::array<Eigen::Vector2d,3>&v,int depth=0)const {
-  // An a-priori geometry bound prevents two rules missing the same narrow
-  // survey-local peak on a vast extension triangle.
+  // An a-priori geometry bound splits only vast outer extension triangles
+  // that are wider than their distance scale to the survey; fixed-order
+  // quadrature evaluates every resolved microtriangle in O(1) time.
   Eigen::Vector2d minimum=physical(v[0]),maximum=minimum;
   for(int i=1;i<3;++i){auto point=physical(v[i]);minimum=minimum.cwiseMin(point);maximum=maximum.cwiseMax(point);}
   const double dx=std::max({0.,survey.survey_x.front()-maximum.x(),minimum.x()-survey.survey_x.back()});
   const double dz=std::max(0.,minimum.y()-zmax);
   const bool resolved=(maximum-minimum).norm()<=std::hypot(length,std::hypot(dx,dz));
-  if(resolved){M6 hi=rule(v,high),lo=rule(v,low);
-   if((hi-lo).norm()<=tolerance*std::max(hi.norm(),std::numeric_limits<double>::min()))return hi;}
-  if(depth>=std::numeric_limits<double>::digits)throw std::runtime_error("survey mass quadrature reached coordinate roundoff");
+  if(resolved||depth>=3)return rule(v,quad);
   const Eigen::Vector2d ab=(v[0]+v[1])/2,ac=(v[0]+v[2])/2,bc=(v[1]+v[2])/2;
   return integral({{v[0],ab,ac}},depth+1)+integral({{ab,v[1],bc}},depth+1)+
          integral({{ac,bc,v[2]}},depth+1)+integral({{ab,bc,ac}},depth+1);
@@ -194,14 +194,15 @@ PSRegularization::PSRegularization(const Mesh&mesh,double length,double wy,doubl
  const int ex[6]={0,1,0,2,1,0},ez[6]={0,0,1,0,1,2};M6 gram;
  for(int i=0;i<6;++i)for(int j=0;j<6;++j)gram(i,j)=moment(ex[i]+ex[j],ez[i]+ez[j]);
  Eigen::Matrix3d gram3;for(int i=0;i<3;++i)for(int j=0;j<3;++j)gram3(i,j)=moment(ex[i]+ex[j],ez[i]+ez[j]);
- const auto mass_low=survey?quadrature(4):std::vector<Q>{},mass_high=survey?quadrature(8):std::vector<Q>{};
+ const auto mass_quad=survey?(d.quad.empty()?quadrature(4):d.quad):std::vector<Q>{};
+ const double survey_zmax=survey?*std::max_element(survey->survey_z.begin(),survey->survey_z.end()):0.0;
  for(const auto&raw:patches){Parent&p=d.parent[raw.parent];M69 a;for(int i=0;i<6;++i)for(int j=0;j<9;++j)a(i,j)=raw.polynomial[i][j];
   M39 s,t;s.row(0)=a.row(1);s.row(1)=2*a.row(3);s.row(2)=a.row(4);t.row(0)=a.row(2);t.row(1)=a.row(4);t.row(2)=2*a.row(5);
   Patch q;q.area=raw.area;q.x=length*wy*(raw.ds[0]*s+raw.dt[0]*t);q.z=length*wz*(raw.ds[1]*s+raw.dt[1]*t);
   const double scale=2*q.area*d.inv_l2;
   if(survey){
    const double det=raw.ds[0]*raw.dt[1]-raw.ds[1]*raw.dt[0];
-   SurveyMass integration{*survey,length,*std::max_element(survey->survey_z.begin(),survey->survey_z.end()),mass_low,mass_high,d.tolerance,
+   SurveyMass integration{*survey,length,survey_zmax,mass_quad,
     Eigen::Vector2d(raw.origin[0],raw.origin[1]),Eigen::Vector2d(raw.dt[1]/det,-raw.dt[0]/det),Eigen::Vector2d(-raw.ds[1]/det,raw.ds[0]/det)};
    const M6 weighted=integration.integral({{{0,0},{1,0},{0,1}}});
    p.mass.noalias()+=scale*a.transpose()*weighted*a;
@@ -220,7 +221,7 @@ PSRegularization::PSRegularization(const Mesh&mesh,double length,double wy,doubl
  }
  if(build_curvature)d.stabilized=d.mass;
  for(auto&p:d.parent){add_local(d.mass,p,p.mass);add_local(d.smooth,p,p.mass+p.smooth);
-  if(build_curvature){add_local(d.stabilized,p,p.mass+p.smooth+*p.curvature);p.curvature.reset();}}
+  if(build_curvature){add_local(d.stabilized,p,p.mass+p.smooth+*p.curvature);}}
  for(double v:d.mass.value)finite(v);for(double v:d.smooth.value)finite(v);for(double v:d.stabilized.value)finite(v);
 }
 PSRegularization::~PSRegularization()=default;
@@ -236,6 +237,84 @@ void PSRegularization::roughness_hessian(ModelHessian& h) const {
 void PSRegularization::stabilized_hessian(ModelHessian&h)const{
  if(data_->stabilized.n!=data_->n)throw std::logic_error("PS curvature matrix was not requested at initialization");
  h=data_->stabilized;
+}
+void PSRegularization::weighted_hessian(ModelHessian& h, const std::vector<double>& tri_weights,
+                                        double alpha_mass, double h2_scale) const {
+ const Data& d = *data_;
+ if (!tri_weights.empty() && tri_weights.size() != d.parent.size()) {
+  throw std::invalid_argument("PS weighted_hessian triangle weight size mismatch");
+ }
+ h = d.mass;
+ std::fill(h.value.begin(), h.value.end(), 0.0);
+ for (size_t t = 0; t < d.parent.size(); ++t) {
+  const Parent& p = d.parent[t];
+  const double w = tri_weights.empty() ? 1.0 : tri_weights[t];
+  M9 loc = alpha_mass * p.mass + w * p.smooth;
+  if (h2_scale > 0.0 && p.curvature) {
+   loc.noalias() += (w * h2_scale) * (*p.curvature);
+  }
+  add_local(h, p, loc);
+ }
+ for (double v : h.value) finite(v);
+}
+void PSRegularization::evaluate_bounded_excess(
+    const ModelHessian& base_hessian, const std::vector<double>& tri_weights,
+    double h2_scale, double tau, const std::vector<double>& m,
+    const std::vector<double>& prior, double& phi, std::vector<double>& grad,
+    ModelHessian& hessian, bool with_hessian) const {
+ const Data& d = *data_;
+ if (m.size() != static_cast<size_t>(d.n) || prior.size() != m.size()) {
+  throw std::invalid_argument("PS bounded_excess model sizes");
+ }
+ if (!tri_weights.empty() && tri_weights.size() != d.parent.size()) {
+  throw std::invalid_argument("PS bounded_excess triangle weight size mismatch");
+ }
+ if (!(tau > 0.0) || !std::isfinite(tau)) throw std::invalid_argument("PS bounded_excess tau must be positive");
+ std::vector<double> delta(m.size());
+ for (size_t i = 0; i < m.size(); ++i) {
+  finite(m[i]); finite(prior[i]);
+  delta[i] = m[i] - prior[i];
+  finite(delta[i]);
+ }
+ product(base_hessian, delta, grad);
+ long double sum = 0.0L;
+ for (size_t i = 0; i < delta.size(); ++i) sum += 0.5L * delta[i] * grad[i];
+ phi = static_cast<double>(sum);
+ if (with_hessian) hessian = base_hessian;
+
+ const double tau2 = tau * tau;
+ for (size_t t = 0; t < d.parent.size(); ++t) {
+  const Parent& p = d.parent[t];
+  const double w = tri_weights.empty() ? 1.0 : tri_weights[t];
+  const double w_exc = std::max(0.0, w - 1.0);
+  if (!(w_exc > 0.0) && !(h2_scale > 0.0 && p.curvature)) continue;
+  double tri_area = 0.0;
+  for (const auto& q : p.patch) tri_area += q.area;
+  const double e_cap = tau2 * tri_area * d.inv_l2;
+  if (!(e_cap > 0.0)) continue;
+
+  Eigen::VectorXd values(p.node.size());
+  for (size_t i = 0; i < p.node.size(); ++i) values[i] = delta[p.node[i]];
+  const V9 local = p.pull * values;
+
+  M9 A = w_exc * p.smooth;
+  if (h2_scale > 0.0 && p.curvature) {
+   A.noalias() += (w * h2_scale) * (*p.curvature);
+  }
+  const V9 Al = A * local;
+  const double e_loc = std::max(0.0, 0.5 * local.dot(Al));
+  const double cap = std::max(1.0, w_exc) * e_cap;
+  const double u = e_loc / cap;
+  const double inv1u = 1.0 / (1.0 + u);
+  const double weight = inv1u * inv1u;
+  phi += e_loc * inv1u;
+  const Eigen::VectorXd pulled = p.pull.transpose() * (weight * Al);
+  for (size_t i = 0; i < p.node.size(); ++i) grad[p.node[i]] += pulled[i];
+  if (with_hessian) add_local(hessian, p, weight * A);
+ }
+ finite(phi);
+ for (double v : grad) finite(v);
+ if (with_hessian) for (double v : hessian.value) finite(v);
 }
 void PSRegularization::evaluate(const std::vector<double>&m,const std::vector<double>&prior,bool soft,double&phi,std::vector<double>&grad,ModelHessian&h,bool with_hessian)const{
  evaluate(m,prior,soft?PSGradientPenalty::SoftL1:PSGradientPenalty::Squared,phi,grad,h,with_hessian);

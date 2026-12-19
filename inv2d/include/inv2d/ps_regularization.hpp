@@ -32,6 +32,23 @@ class PSRegularization {
   // Exact PS microtriangle integral, including mixed derivatives; cached once.
   // This mesh-scale stabilization introduces no geological length or weight.
   void stabilized_hessian(ModelHessian&) const;
+  // Sensitivity-weighted SPD Hessian:
+  //   sum_K [ alpha_mass * mass_K + w_K * (smooth_K + h2_scale * curvature_K) ].
+  // Preserves exact zero roughness for constant shifts; requires build_curvature=true if h2_scale>0.
+  void weighted_hessian(ModelHessian& out, const std::vector<double>& tri_weights,
+                        double alpha_mass = 1.0, double h2_scale = 0.0) const;
+  // Exact C^inf bounded-support excess sensitivity+H2 stabilizer over baseline 1.0*H1 + alpha*M:
+  //   phi = 0.5 * d^T H_base d + sum_K E_K / (1 + E_K / cap_K),
+  // where E_K = 0.5 * d_K^T [(w_K - 1) S_K + w_K h2_scale C_K] d_K,
+  // cap_K = max(1, w_K - 1) * tau^2 * (area_K / L^2).
+  // Concave in E_K -> exact analytic gradient and exact global PSD quadratic majorizer Hessian.
+  void evaluate_bounded_excess(const ModelHessian& base_hessian,
+                               const std::vector<double>& tri_weights,
+                               double h2_scale, double tau,
+                               const std::vector<double>& m,
+                               const std::vector<double>& prior,
+                               double& phi, std::vector<double>& grad,
+                               ModelHessian& hessian, bool with_hessian = true) const;
   void evaluate(const std::vector<double>& m,const std::vector<double>& prior,bool soft_l1,
                 double& phi,std::vector<double>& grad,ModelHessian& hessian,bool with_hessian=true) const;
   // Support returns exact objective/gradient and a PSD tangent quadratic majorizer (not exact Hessian).

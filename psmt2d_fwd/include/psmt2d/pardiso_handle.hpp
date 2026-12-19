@@ -5,6 +5,7 @@
 #ifndef PSMT2D_PARDISO_HANDLE_HPP
 #define PSMT2D_PARDISO_HANDLE_HPP
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -68,9 +69,10 @@ struct PardisoSlot {
 };
 
 // Manages one complex-symmetric (mtype = 6) upper-triangular CSR system and its
-// retained Intel MKL PARDISO symbolic/numeric factor bank. Supports both:
+// retained Intel MKL PARDISO symbolic/numeric factor bank. Supports:
 //   - Serial shared-handle mode (1 PardisoSlot with maxfct = nfreq), and
-//   - Parallel per-frequency slot mode (nfreq independent PardisoSlots with maxfct = 1).
+//   - Worker-partitioned slot pool (min(nfreq, nworkers) independent PardisoSlots,
+//     cyclic frequency assignment f -> slot (f % nslots), mnum = (f / nslots) + 1).
 struct PardisoHandle {
   int n = 0;
   std::vector<int> ia;           // 1-based CSR row pointers (size n + 1)
@@ -81,7 +83,7 @@ struct PardisoHandle {
   std::vector<int> red_to_full;  // Reduced unknown index -> global DOF
 
   std::vector<PardisoSlot> slots;
-  bool per_freq_slots = false;
+  int nslots_active = 0;
 
   bool any_ready() const {
     for (const auto& s : slots) {
@@ -90,49 +92,65 @@ struct PardisoHandle {
     return false;
   }
 
+  int num_slots() const {
+    return nslots_active;
+  }
+
   int total_factors() const {
     int tot = 0;
     for (const auto& s : slots) tot += s.maxfct;
     return tot;
   }
 
-  // Configure slot layout for the requested frequency count and parallelism mode.
-  // Preserves existing symbolic factorizations whenever the layout is unchanged.
-  void configure_slots(int nfreq, bool keep_factors, bool parallel_freqs) {
-    const bool want_per_freq = parallel_freqs && (nfreq > 1);
-    const int want_nslots = want_per_freq ? nfreq : 1;
-    const int want_maxfct = want_per_freq ? 1 : (keep_factors ? nfreq : 1);
+  // Configure worker-partitioned slot layout for the requested frequency count and
+  // thread budget. Preserves existing symbolic factorizations whenever the slot
+  // count matches and every slot has sufficient maxfct capacity.
+  void configure_slots(int nfreq, bool keep_factors, int nworkers) {
+    const int want_nslots = (nworkers > 1 && nfreq > 1) ? std::min(nfreq, nworkers) : 1;
 
-    const bool layout_matches =
-        (per_freq_slots == want_per_freq) &&
-        (static_cast<int>(slots.size()) == want_nslots) &&
-        (!slots.empty() && slots[0].maxfct == want_maxfct);
-
+    bool layout_matches = (nslots_active == want_nslots) &&
+                          (static_cast<int>(slots.size()) == want_nslots);
+    if (layout_matches) {
+      for (int s = 0; s < want_nslots; ++s) {
+        const int need_maxfct = keep_factors ? ((nfreq - 1 - s) / want_nslots + 1) : 1;
+        if (slots[static_cast<size_t>(s)].maxfct < need_maxfct) {
+          layout_matches = false;
+          break;
+        }
+      }
+    }
     if (layout_matches) return;
 
     release();
-    per_freq_slots = want_per_freq;
+    nslots_active = want_nslots;
     slots.resize(static_cast<size_t>(want_nslots));
-    for (auto& s : slots) s.maxfct = want_maxfct;
+    for (int s = 0; s < want_nslots; ++s) {
+      const int need_maxfct = keep_factors ? ((nfreq - 1 - s) / want_nslots + 1) : 1;
+      slots[static_cast<size_t>(s)].maxfct = need_maxfct;
+    }
+  }
+
+  int slot_idx(int f) const {
+    return (nslots_active > 1) ? (f % nslots_active) : 0;
   }
 
   PardisoSlot& slot_for(int f) {
-    return slots[per_freq_slots ? static_cast<size_t>(f) : 0];
+    return slots[static_cast<size_t>(slot_idx(f))];
   }
 
   const PardisoSlot& slot_for(int f) const {
-    return slots[per_freq_slots ? static_cast<size_t>(f) : 0];
+    return slots[static_cast<size_t>(slot_idx(f))];
   }
 
   int mnum_for(int f, bool keep_factors) const {
-    if (per_freq_slots) return 1;
-    return keep_factors ? (f + 1) : 1;
+    if (!keep_factors) return 1;
+    return (nslots_active > 1) ? ((f / nslots_active) + 1) : (f + 1);
   }
 
   void release() {
     for (auto& s : slots) s.release(n, ia.data(), ja.data());
     slots.clear();
-    per_freq_slots = false;
+    nslots_active = 0;
   }
 };
 

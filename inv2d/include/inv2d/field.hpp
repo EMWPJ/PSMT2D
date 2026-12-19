@@ -31,6 +31,9 @@ class Field {
   // Evaluates the spline inside the specified triangle and writes value; returns false if outside.
   bool value_in_triangle(int tri, double y, double z, double& value) const;
   bool value_at(double y, double z, double& value) const;
+  // Evaluates the 9 geometry-only Powell-Sabin basis weights (m0..2, gy0..2, gz0..2)
+  // inside the specified triangle; returns false if outside.
+  bool eval_partials_in_triangle(int tri, double y, double z, double dv[9]) const;
   // Accumulates scale * dv/dm into dm using the nodal gradient Jacobian jac.
   bool add_value_deriv(int tri, double y, double z, const std::vector<std::vector<GradientColumn>>& jac,
                        std::vector<double>& dm, double scale) const;

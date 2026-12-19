@@ -163,15 +163,15 @@ inline void huber_misfit_and_weights(const std::vector<double>& res, double delt
 
 // Noise-floor plateau guard against over-annealing:
 // Triggers only after lambda <= 0.1 * lambda_init, phi_m >= 1.0,
-// lambda * phi_m < 0.25 * phi_d, and 3 consecutive accepted steps have relative RMS drop < 0.5%,
-// indicating an irreducible data noise floor.
+// lambda * phi_m < 0.25 * phi_d, and 4 consecutive accepted steps (one full 4-stratum
+// frequency-rotation cycle) have relative RMS drop < 0.5%, indicating an irreducible data noise floor.
 inline bool is_noise_floor_plateau(double prev_rms, double cur_rms, double lambda, double lambda_init,
                                    double phi_d, double phi_m, int& plateau_steps) {
   const double rel_rms = (prev_rms > 1e-12) ? ((prev_rms - cur_rms) / prev_rms) : 0.0;
   const bool cooled_enough = (lambda_init > 0.) ? (lambda <= 0.1 * lambda_init) : true;
   if (cooled_enough && phi_m >= 1.0 && lambda * phi_m < 0.25 * phi_d && rel_rms < 0.005) {
     ++plateau_steps;
-    return plateau_steps >= 3;
+    return plateau_steps >= 4;
   }
   plateau_steps = 0;
   return false;

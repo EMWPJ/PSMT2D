@@ -34,9 +34,35 @@ void mt2d_set_freq_threads(int nthreads);
 void mt2d_session_close(void);
 
 /*
- * Run forward modeling for nfreq frequencies using mesh/material files prefixed by
- * config_path (with optional ".config" suffix). Writes station responses to MT2D_OUT_DIR.
+ * Optional in-memory HP3 material payload (bary[300], qweight[100], qsigma[nt*nq],
+ * station_sigma[nv]) to bypass disk SIGQ/SACC round-trips. Pass NULL pointers to
+ * clear and revert to disk-file loading.
+ */
+void mt2d_set_material_mem(const double* bary, const double* qweight,
+                           const double* qsigma, int nt, int nq,
+                           const double* station_sigma, int nv);
+
+/*
+ * Optional in-memory station response mode: when on != 0, mt2d_run_freqs stores
+ * per-frequency station responses in memory instead of writing per-frequency
+ * directories and 2dmt_station_results / 2dmt_discretization / 2dmt_solver_execution.json.
+ */
+void mt2d_set_response_mem_only(int on);
+
+/*
+ * Retrieve the most recent forward run's in-memory station responses and execution
+ * metadata. If out_resp is NULL, only outputs dimensions/metadata. Otherwise out_resp
+ * must hold at least 5 * nfreq * nstat doubles: per (f, s), [y_m, rho_te, rho_tm, phi_te, phi_tm].
  * Returns 0 on success.
+ */
+int mt2d_get_station_responses(double* out_resp, int max_doubles,
+                               int* out_nfreq, int* out_nstat,
+                               int* out_ndof, int* out_n2, int* out_n4, int* out_factors);
+
+/*
+ * Run forward modeling for nfreq frequencies using mesh/material files prefixed by
+ * config_path (with optional ".config" suffix). Writes station responses to MT2D_OUT_DIR
+ * unless mt2d_set_response_mem_only(1) is active. Returns 0 on success.
  */
 int mt2d_run_freqs(const char* config_path, const double* freqs, int nfreq);
 

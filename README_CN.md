@@ -26,12 +26,16 @@
 
 ## 环境依赖与平台支持
 
-- **操作系统与 CPU 架构**：**`x86_64`** 架构上的 POSIX Linux、macOS 或 Windows WSL2（Apple Silicon macOS 需通过 Rosetta 2 转译以满足 Intel oneMKL 要求；不支持原生 `arm64` Linux 与原生 Windows MSVC，`psmt2d_fwd/CMakeLists.txt` 与 `inv2d/CMakeLists.txt` 均显式拒绝 MSVC）。原生 Linux `x86_64` GCC + Intel MKL 构建与 M1 验收由 GitHub Actions（`.github/workflows/ci.yml`）持续验证。
-- **内存要求**：$\le 20$ 频点需 $\ge 4\,\mathrm{GiB}$ 内存（M1/M4/M5 峰值 RSS $2.1\text{--}2.9\,\mathrm{GiB}$）；$\ge 25$ 频点宽频剖面建议 $\ge 8\,\mathrm{GiB}$（COPROD2/M2 8 线程峰值 RSS $4.2\text{--}4.4\,\mathrm{GiB}$）。
+- **操作系统与 CPU 架构**：POSIX Linux、macOS（原生 `arm64` Apple Silicon 或 `x86_64`）或 Windows WSL2（不支持原生 Windows MSVC，CMake 会显式拒绝）。在 Apple Silicon macOS 上，采用 SuiteSparse UMFPACK 或 MUMPS 的原生 `arm64` 构建无需 Rosetta 2；`x86_64` 构建配合 Intel oneMKL PARDISO 仍支持 Intel Linux/macOS 及 Rosetta 2 环境。
+- **内存要求**：$\le 20$ 频点需 $\ge 4\,\mathrm{GiB}$ 内存（M1/M4/M5 峰值 RSS $1.4\text{--}3.1\,\mathrm{GiB}$）；$\ge 25$ 频点宽频剖面建议 $\ge 8\,\mathrm{GiB}$（COPROD2/M2 在 8–12 线程下峰值 RSS $3.6\text{--}6.3\,\mathrm{GiB}$）。
 - **C++14 编译器**：GCC >= 7、Clang >= 10 或 AppleClang。
 - **CMake**：>= 3.20。
 - **Eigen**：仅头文件 >= 3.4（工作站验证 **Eigen 5.0.1**，Linux CI 验证 **3.4.0**，MPL-2.0）。
-- **Intel oneAPI MKL**：`libmkl_rt` 提供 PARDISO 求解器（工作站验证 **Intel oneAPI MKL 2023.2.2**，Linux CI 验证 **2026.2.2**，免费运行库分发）。
+- **稀疏直接线性求解后端**（通过 `ISparseSolverBackend` 统一抽象；CMake 在 macOS 上自动校验目标架构并防范双份 `libomp.dylib` 冲突）：
+  - **SuiteSparse UMFPACK**（`libumfpack`，原生 `arm64` 及无 MKL 的 Linux 环境下默认开源后端；开启 `UMFPACK_STRATEGY_SYMMETRIC` 后在 Apple Silicon 上速度最快）。
+  - **Intel oneAPI MKL PARDISO**（`libmkl_rt`，`x86_64` 平台可选，复对称 `mtype = 6`）。
+  - **MUMPS**（`libzmumps_seq`，可选复对称 `SYM = 2` 配合 METIS 排序，峰值 RSS 最低）。
+  - **Eigen `SparseLU`**：始终可用的纯头文件兜底后端，无需任何外部求解库。
 - **Python 3**：
   - 自动结果验收（不带 `--plot` 的 `scripts/check_run.py`）：仅需 Python 3 标准库。
   - 剖面绘图（`scripts/check_run.py --plot`）：`numpy`、`matplotlib`。
@@ -42,22 +46,30 @@
 
 ## 编译方式
 
-Linux 或 x86_64 macOS（已通过 `.github/workflows/ci.yml` 在原生 Linux `x86_64` 持续集成核验：`ubuntu-latest`、4 核 Intel Xeon Platinum 8573C、GCC 15.2.0、Eigen 3.4.0、Intel oneMKL 2026.2.2——通过带断言 CTest `inv2d_unit_tests` + `inv2d_regularization_unit`、积分断言、真实 C ABI 离散伴随 `<Jv,w> == <v,J^Tw>` `rel_err = 9.16e-14` 及 M1 串行 `30.6 s` / 4 线程 `24.5 s`，峰值 RSS `1.99` / `2.43 GiB`，6 位有效数字完全一致 `RMS=0.979256`、`Phi_m=72.5514`）：
+原生 `arm64` macOS（Apple Silicon，零参数自动探测会在已安装 SuiteSparse 时默认选择 UMFPACK，例如 `brew install suite-sparse eigen`）：
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMKL_ROOT=/path/to/mkl
-cmake --build build -j4
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j8
 ctest --test-dir build --output-on-failure
 ```
 
-Apple Silicon macOS（通过 Rosetta 2 使用 x86_64 conda 环境中的 MKL）：
+原生 `arm64` macOS 或 Linux 配合 MUMPS（`SYM = 2` 低内存后端）：
 
 ```bash
-cmake -S . -B build \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-  -DMKL_ROOT=/path/to/x86_64/mkl
-cmake --build build -j4
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DMUMPS_ROOT=/path/to/mumps -DPSMT2D_DEFAULT_SOLVER=mumps
+cmake --build build -j8
+ctest --test-dir build --output-on-failure
+```
+
+Linux `x86_64` 或 macOS `x86_64` 配合 Intel oneMKL PARDISO：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMKL_ROOT=/path/to/mkl
+# 在 Apple Silicon 上通过 Rosetta 2 编译 x86_64 时，附加：-DCMAKE_OSX_ARCHITECTURES=x86_64
+cmake --build build -j8
+ctest --test-dir build --output-on-failure
 ```
 
 ## 运行基准算例

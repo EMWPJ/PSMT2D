@@ -277,7 +277,7 @@ Vector solve_gncg(const ModelHessian& H_m,
   const double r0_norm = std::sqrt(dot(r, r));
   if (!(rz > 0.0) || !(r0_norm > 0.0)) return z;
 
-  constexpr double trust_radius = 1.0;
+  constexpr double trust_radius = 2.0;
   for (int it = 0; it < max_cg; ++it) {
     const Vector ap = apply_hess(dir);
     const double pap = dot(dir, ap);

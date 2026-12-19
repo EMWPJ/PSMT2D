@@ -50,14 +50,24 @@ add_library(inv2d STATIC
   src/model_term.cpp
   src/hessian.cpp
   src/soft_l1.cpp
+  src/forward_packet.cpp
   src/forward.cpp
+  src/forward_material.cpp
+  src/forward_sigma_deriv.cpp
   src/forward_session.cpp
+  src/forward_session_deriv.cpp
   src/forward_gradients.cpp
   src/optimize.cpp
+  src/optimize_linesearch.cpp
   src/meshio.cpp
   src/invert_io.cpp
   src/invert_policy.cpp
   src/invert_postfit.cpp
+  src/invert_objective.cpp
+  src/invert_objective_data.cpp
+  src/invert_coarse.cpp
+  src/invert_coarse_background.cpp
+  src/invert_handoff_io.cpp
   src/invert.cpp
   src/imprint.cpp
   src/curvature.cpp
@@ -69,9 +79,16 @@ add_library(inv2d STATIC
   src/rect_q1.cpp
   src/piecewise.cpp
   src/piecewise_invert.cpp
+  src/levelset_invert.cpp
   src/dp1.cpp
+  src/dp1_topology.cpp
   src/dp1_invert.cpp
+  src/dp1_invert_io.cpp
   src/nested_mgopt_utils.cpp
+  src/nested_mgopt_regularization.cpp
+  src/nested_mgopt_coarse.cpp
+  src/nested_mgopt_fine.cpp
+  src/nested_mgopt_vcycle.cpp
   src/nested_mgopt_invert.cpp)
 
 target_include_directories(inv2d PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${INV2D_EIGEN}")

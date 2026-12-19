@@ -46,6 +46,7 @@ struct Control {
   std::string regularization_field;
   // survey: geometry-only decaying mass anchor; gradient penalty unchanged.
   std::string regularization_domain = "global";
+  bool regularization_domain_explicit = false;
   // smooth_h2: mesh is numerical stabilization; survey is continuous H2 at L.
   std::string regularization_curvature_scale = "mesh";
   // lambda0=auto initializes lambda to phi_d / phi_unit on the first data evaluation.
