@@ -12,6 +12,9 @@ double data_term(const std::vector<Datum>& data, const std::vector<double>& pred
   double s = 0.0;
   for (size_t i = 0; i < data.size(); ++i) {
     const bool phase = data[i].q == Quantity::PhaseTe || data[i].q == Quantity::PhaseTm;
+    if (!(data[i].sigma > 0.0) || !std::isfinite(data[i].sigma)) {
+      throw std::invalid_argument("sigma");
+    }
     const double numer = phase ? phase_delta(data[i].value, predicted[i]) : data[i].value - predicted[i];
     const double r = numer / data[i].sigma;
     s += r * r;

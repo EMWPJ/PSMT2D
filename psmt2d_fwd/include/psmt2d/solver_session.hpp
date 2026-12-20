@@ -52,30 +52,37 @@ struct FreqSnapshot {
   std::vector<Complex> u[2];           // Full nodal field vectors (size ndof)
 };
 
-// Cached forward fields evaluated at element quadrature points for the active session.
-struct CachedGroupU {
-  bool te_ready = false;
-  bool tm_ready = false;
-  int nfreq = 0;
-  std::vector<double> u_te;    // ne * nfreq * 2 * nq
-  std::vector<double> u_tm_xi; // ne * nfreq * 2 * nq
-  std::vector<double> u_tm_et; // ne * nfreq * 2 * nq
-
-  void invalidate() {
-    te_ready = false;
-    tm_ready = false;
-    nfreq = 0;
-  }
-
-  void release() {
-    te_ready = false;
-    tm_ready = false;
-    nfreq = 0;
-    std::vector<double>().swap(u_te);
-    std::vector<double>().swap(u_tm_xi);
-    std::vector<double>().swap(u_tm_et);
-  }
+// Per-slot frequency bucket for lock-free TE/TM back-substitution.
+template <typename Item>
+struct ModeSlotBucket {
+  int mode = 0;  // 0 = TE, 1 = TM
+  std::vector<Item> items;
 };
+
+template <typename Item>
+std::vector<ModeSlotBucket<Item>> build_mode_slot_buckets(
+    std::vector<std::vector<Item>>& te_buckets,
+    std::vector<std::vector<Item>>& tm_buckets) {
+  std::vector<ModeSlotBucket<Item>> te_tasks, tm_tasks;
+  te_tasks.reserve(te_buckets.size());
+  tm_tasks.reserve(tm_buckets.size());
+  for (auto& b : te_buckets) {
+    if (!b.empty()) te_tasks.push_back(ModeSlotBucket<Item>{0, std::move(b)});
+  }
+  for (auto& b : tm_buckets) {
+    if (!b.empty()) tm_tasks.push_back(ModeSlotBucket<Item>{1, std::move(b)});
+  }
+  auto cmp_desc = [](const ModeSlotBucket<Item>& a, const ModeSlotBucket<Item>& b) {
+    return a.items.size() > b.items.size();
+  };
+  std::stable_sort(te_tasks.begin(), te_tasks.end(), cmp_desc);
+  std::stable_sort(tm_tasks.begin(), tm_tasks.end(), cmp_desc);
+  std::vector<ModeSlotBucket<Item>> tasks;
+  tasks.reserve(te_tasks.size() + tm_tasks.size());
+  for (auto& t : te_tasks) tasks.push_back(std::move(t));
+  for (auto& t : tm_tasks) tasks.push_back(std::move(t));
+  return tasks;
+}
 
 struct ScatterEntry {
   int loc_idx;
@@ -103,7 +110,7 @@ class SolverSession {
   std::vector<int> vmarker, tri_v_cache, tri_attr_cache, orders_cache;
   std::vector<int> stations;
   std::vector<double> station_sigma;
-  std::vector<double> bary, qweight, qsigma;
+  std::vector<double> bary, qweight, qsigma, qinv_sig2;
 
   // Optional non-owning in-memory HP3 material payload (bypasses SIGQ/SACC disk I/O).
   const double* ext_bary = nullptr;
@@ -143,10 +150,10 @@ class SolverSession {
   // Reference element basis tables (nq x nloc and transposed nloc x nq).
   std::vector<double> p2_N, p2_Dxi, p2_Deta;
   std::vector<double> p2_N_T, p2_Dxi_T, p2_Deta_T;
-  std::vector<double> p2_NN, p2_G00, p2_G01, p2_G11;
+  std::vector<double> p2_NN, p2_G00, p2_G01, p2_G11, p2_G_stacked;
   std::vector<double> p4_N, p4_Dxi, p4_Deta;
   std::vector<double> p4_N_T, p4_Dxi_T, p4_Deta_T;
-  std::vector<double> p4_NN, p4_G00, p4_G01, p4_G11;
+  std::vector<double> p4_NN, p4_G00, p4_G01, p4_G11, p4_G_stacked;
   std::vector<double> ref_N4, ref_dN4;
 
   // Precomputed element matrices: S (stiffness), Sinv (1/sigma stiffness), M (mass), Msig (sigma mass).
@@ -171,13 +178,10 @@ class SolverSession {
   bool keep_factors = false;
   int freq_threads = 1;  // Frequency-level parallelism (PSMT2D_FREQ_THREADS; defaults to auto <= 12)
 
-  // Reusable adjoint/JVP nodal workspaces and lazy forward-field cache.
+  // Reusable adjoint/JVP nodal workspaces.
   std::vector<std::vector<Complex>> ws_lam0, ws_lam1, ws_r0, ws_r1;
   std::vector<int> ws_jvp_nz_idx;
   std::vector<double> ws_jvp_k_te, ws_jvp_k_tm;
-  CachedGroupU cache_p2, cache_p4u;
-  int u_cache_uses = 0;
-  bool allow_u_cache = true;
 
   std::string out_dir;
   double side_sig = 0.01, side_dL = 0.0, side_dR = 0.0;
@@ -250,35 +254,27 @@ class SolverSession {
   bool solve_symmetric_back(int f, int mode, const std::vector<Complex>& rhs_full,
                             std::vector<Complex>& sol_full);
 
-  // Discrete adjoint and tangent operators (adjoint_tangent.cpp)
-  bool can_cache_u() const;
-  void ensure_u_cache_te(const std::vector<int>& earth_ids, int nloc,
-                         const std::vector<double>& ref_N_T, CachedGroupU& cache);
-  void ensure_u_cache_tm(const std::vector<int>& earth_ids, int nloc,
-                         const std::vector<double>& ref_Dxi_T,
-                         const std::vector<double>& ref_Deta_T, CachedGroupU& cache);
+  // Discrete adjoint and tangent operators (adjoint_tangent.cpp, tangent_jvp.cpp)
   void adjoint_contract_eigen(const std::vector<int>& earth_ids, int nloc, int nsym,
                               const std::vector<double>& ref_NN,
-                              const std::vector<double>& ref_G00,
-                              const std::vector<double>& ref_G01,
-                              const std::vector<double>& ref_G11,
+                              const std::vector<double>& ref_G_stacked,
                               const std::vector<int>& act0, const std::vector<int>& act1,
                               const std::vector<std::vector<Complex>>& lam0,
                               const std::vector<std::vector<Complex>>& lam1,
-                              const int* bands, int count, double* const* dquad_out);
+                              const int* bands, int count, double* const* dquad_out,
+                              bool is_p4c = false);
   bool survey_adjoint_bands(const double* draw, int nstat, int nfreq,
                             const int* bands, int count,
                             double* const* dquad_out, int nquad_in,
                             double* const* dvert_out, int nvert_in);
   void jvp_rhs_eigen(const std::vector<int>& earth_ids, int nloc, int nsym,
                      const std::vector<double>& ref_NN,
-                     const std::vector<double>& ref_G00,
-                     const std::vector<double>& ref_G01,
-                     const std::vector<double>& ref_G11,
+                     const std::vector<double>& ref_G_stacked,
                      const double* dquad,
                      const std::vector<int>& act0, const std::vector<int>& act1,
                      std::vector<std::vector<Complex>>& r0,
-                     std::vector<std::vector<Complex>>& r1);
+                     std::vector<std::vector<Complex>>& r1,
+                     bool is_p4c = false);
   bool survey_jvp_selected(const double* dquad, int nquad_in,
                            const double* dvert, int nvert_in,
                            double* draw, int nstat, int nfreq,

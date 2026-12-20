@@ -51,6 +51,19 @@ class PSRegularization {
                            const std::vector<double>& prior,
                            double& phi, std::vector<double>& grad,
                            ModelHessian& hessian, bool with_hessian = true) const;
+  // Strictly-convex, scale-invariant Charbonnier (Soft-L1) edge-preserving gradient
+  // regularization with sensitivity weighting, lateral anisotropy, and bounded H2 curvature:
+  //   phi = 0.5 * d^T H_mass d + sum_K w_K * 2*E_gK / (sqrt(1 + E_gK/cap_gK) + 1) + bounded_H2,
+  // where E_gK = 0.5 * d_K^T (sy_K * smooth_y_K + smooth_z_K) d_K,
+  // cap_gK = grad_tau^2 * (area_K / L^2). Returns exact analytic gradient and global SPD majorizer.
+  void evaluate_edge_preserving(const ModelHessian& mass_hessian,
+                                const std::vector<double>& tri_weights,
+                                const std::vector<double>& y_scale,
+                                double grad_tau, double h2_scale, double h2_tau,
+                                const std::vector<double>& m,
+                                const std::vector<double>& prior,
+                                double& phi, std::vector<double>& grad,
+                                ModelHessian& hessian, bool with_hessian = true) const;
   void evaluate(const std::vector<double>& m,const std::vector<double>& prior,bool soft_l1,
                 double& phi,std::vector<double>& grad,ModelHessian& hessian,bool with_hessian=true) const;
   // Support returns exact objective/gradient and a PSD tangent quadratic majorizer (not exact Hessian).

@@ -120,9 +120,13 @@ EarthMeshData extract_earth(const ForwardMesh& mesh) {
   out.prior.resize(static_cast<size_t>(ne));
   for (int i = 0; i < ne; ++i) {
     const int id = out.full_idx[static_cast<size_t>(i)];
+    const double rv = mesh.rho[static_cast<size_t>(id)];
+    if (!(rv > 0.0) || !std::isfinite(rv)) {
+      throw std::runtime_error("extract_earth: mesh contains non-positive or non-finite resistivity");
+    }
     out.earth.y[static_cast<size_t>(i)] = mesh.y[static_cast<size_t>(id)];
     out.earth.z[static_cast<size_t>(i)] = mesh.z[static_cast<size_t>(id)];
-    out.prior[static_cast<size_t>(i)] = std::log10(mesh.rho[static_cast<size_t>(id)]);
+    out.prior[static_cast<size_t>(i)] = std::log10(rv);
   }
   for (size_t t = 0; t < mesh.attr.size(); ++t) {
     if (mesh.attr[t] < 0) continue;
@@ -137,7 +141,13 @@ Vector build_full_log10(const ForwardMesh& mesh,
                         const std::vector<int>& earth_full_idx,
                         const Vector& m_earth) {
   Vector all(mesh.rho.size());
-  for (size_t i = 0; i < mesh.rho.size(); ++i) all[i] = std::log10(mesh.rho[i]);
+  for (size_t i = 0; i < mesh.rho.size(); ++i) {
+    const double rv = mesh.rho[i];
+    if (!(rv > 0.0) || !std::isfinite(rv)) {
+      throw std::runtime_error("build_full_log10: mesh contains non-positive or non-finite resistivity");
+    }
+    all[i] = std::log10(rv);
+  }
   for (size_t i = 0; i < earth_full_idx.size(); ++i) {
     all[static_cast<size_t>(earth_full_idx[i])] = m_earth[i];
   }
@@ -382,21 +392,49 @@ bool write_iteration_file(const std::string& path,
 bool write_state_json(const std::string& path, const MgoptStateSummary& s) {
   std::ofstream state(path);
   if (!state) return false;
+  auto emit_num = [&](double v) {
+    if (std::isfinite(v)) {
+      state << v;
+    } else {
+      state << "null";
+    }
+  };
   state << std::setprecision(17)
         << "{\n  \"converged\": " << (s.converged ? "true" : "false")
-        << ",\n  \"final_rms\": " << s.final_rms
-        << ",\n  \"final_phi_d\": " << s.final_phi_d
-        << ",\n  \"final_phi_m\": " << s.final_phi_m
-        << ",\n  \"lambda_final\": " << s.lambda_final
-        << ",\n  \"transpose_rel\": " << s.transpose_rel
-        << ",\n  \"fine_fwd\": " << s.fine_fwd
+        << ",\n  \"final_rms\": ";
+  emit_num(s.final_rms);
+  state << ",\n  \"final_phi_d\": ";
+  emit_num(s.final_phi_d);
+  state << ",\n  \"final_phi_m\": ";
+  emit_num(s.final_phi_m);
+  state << ",\n  \"lambda_final\": ";
+  emit_num(s.lambda_final);
+  state << ",\n  \"transpose_rel\": ";
+  emit_num(s.transpose_rel);
+  state << ",\n  \"fine_fwd\": " << s.fine_fwd
         << ",\n  \"fine_adj\": " << s.fine_adj
         << ",\n  \"fine_jvp\": " << s.fine_jvp
         << ",\n  \"coarse_fwd\": " << s.coarse_fwd
         << ",\n  \"coarse_adj\": " << s.coarse_adj
         << ",\n  \"coarse_jvp\": " << s.coarse_jvp
         << ",\n  \"handed_off_to_fine\": " << (s.handed_off_to_fine ? "true" : "false")
-        << ",\n  \"wall_s\": " << s.wall_s << "\n}\n";
+        << ",\n  \"wall_s\": ";
+  emit_num(s.wall_s);
+  if (s.final_rms_l2 >= 0.0) {
+    state << ",\n  \"final_rms_l2\": ";
+    emit_num(s.final_rms_l2);
+    state << ",\n  \"huber_delta_final\": ";
+    emit_num(s.huber_delta_final);
+  }
+  if (s.kappa_final >= 0.0) {
+    state << ",\n  \"kappa_final\": ";
+    emit_num(s.kappa_final);
+  }
+  if (s.kappa_local_final >= 0.0) {
+    state << ",\n  \"kappa_local_final\": ";
+    emit_num(s.kappa_local_final);
+  }
+  state << "\n}\n";
   return static_cast<bool>(state);
 }
 

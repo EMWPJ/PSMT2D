@@ -161,30 +161,30 @@ Complex SolverSession::eval_bc(double y, double z, double omega, bool is_te) con
   const Complex uR = halfspace_1d(z, side_dR, side_sig, omega, is_te);
   if (y < x0 + tol) return uL;
   if (y > x1 - tol) return uR;
-  const double frac = (x1 > x0) ? (y - x0) / (x1 - x0) : 0.0;
+  const double raw_frac = (x1 > x0) ? (y - x0) / (x1 - x0) : 0.0;
+  const double frac = std::max(0.0, std::min(1.0, raw_frac));
   return uL + (uR - uL) * frac;
 }
 
-int SolverSession::run_freqs(const char* config_path, const double* freqs, int nfreq) {
-  if (!config_path || !freqs || nfreq <= 0) return 1;
-  std::string base = config_path;
-  const size_t dot = base.rfind(".config");
-  if (dot != std::string::npos) base = base.substr(0, dot);
-  if (!load_mesh_and_material(base)) return 1;
+namespace {
 
-  cache_p2.invalidate();
-  cache_p4u.invalidate();
-  u_cache_uses = 0;
+struct SlotTask {
+  int slot;
+  int mode;  // 0 = TE, 1 = TM
+};
 
-  // Determine active (frequency, mode) work masks; schedule TE slots before TM slots (LPT)
-  // since TE has roughly 2x as many reduced DOFs as TM, eliminating wave-tail worker idle time.
-  std::vector<unsigned char> freq_do_te(static_cast<size_t>(nfreq), 1);
-  std::vector<unsigned char> freq_do_tm(static_cast<size_t>(nfreq), 1);
+void build_freq_mode_schedule(const SolverSession& sess, int nfreq,
+                              std::vector<unsigned char>& freq_do_te,
+                              std::vector<unsigned char>& freq_do_tm,
+                              std::vector<SlotTask>& slot_tasks) {
+  freq_do_te.assign(static_cast<size_t>(nfreq), 1);
+  freq_do_tm.assign(static_cast<size_t>(nfreq), 1);
   for (int f = 0; f < nfreq; ++f) {
     bool do_te = true, do_tm = true;
-    if (static_cast<int>(mode_te.size()) == nfreq && static_cast<int>(mode_tm.size()) == nfreq) {
-      do_te = (mode_te[f] != 0);
-      do_tm = (mode_tm[f] != 0);
+    if (static_cast<int>(sess.mode_te.size()) == nfreq &&
+        static_cast<int>(sess.mode_tm.size()) == nfreq) {
+      do_te = (sess.mode_te[f] != 0);
+      do_tm = (sess.mode_tm[f] != 0);
       if (!do_te && !do_tm) {
         do_te = true;
         do_tm = true;
@@ -194,6 +194,134 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
     freq_do_tm[static_cast<size_t>(f)] = do_tm ? 1 : 0;
   }
 
+  const int nslots_te = sess.p_te.num_slots();
+  const int nslots_tm = sess.p_tm.num_slots();
+  slot_tasks.clear();
+  slot_tasks.reserve(static_cast<size_t>(nslots_te + nslots_tm));
+  for (int s = 0; s < nslots_te; ++s) {
+    for (int f = s; f < nfreq; f += nslots_te) {
+      if (freq_do_te[static_cast<size_t>(f)]) {
+        slot_tasks.push_back(SlotTask{s, 0});
+        break;
+      }
+    }
+  }
+  for (int s = 0; s < nslots_tm; ++s) {
+    for (int f = s; f < nfreq; f += nslots_tm) {
+      if (freq_do_tm[static_cast<size_t>(f)]) {
+        slot_tasks.push_back(SlotTask{s, 1});
+        break;
+      }
+    }
+  }
+}
+
+void solve_single_freq_mode(SolverSession& sess, int f, double freq, int mode,
+                            bool keep_all_snaps, bool parallel_freqs,
+                            std::atomic<int>& first_err, std::atomic<int>& p23_calls) {
+  if (first_err.load(std::memory_order_relaxed) != 0) return;
+
+  const double ta0 = (sess.profile_on && !parallel_freqs) ? SolverSession::now_s() : 0.0;
+  const double omega = 2.0 * kPi * freq;
+  FreqSnapshot& snap = sess.bank[keep_all_snaps ? static_cast<size_t>(f) : 0];
+  thread_local std::vector<Complex> ub;
+  thread_local std::vector<double> rhs, sol, av_tmp;
+
+  const bool is_te = (mode == 0);
+  SparseSolverBank& bank_solver = is_te ? sess.p_te : sess.p_tm;
+  const bool store_av = sess.keep_factors && bank_solver.needs_aval_for_backsolve();
+  std::vector<double>& av = store_av ? snap.aval[mode] : av_tmp;
+  ub.assign(sess.ndof, Complex(0.0, 0.0));
+
+  const int nnz_u = bank_solver.nnz_u;
+  av.resize(static_cast<size_t>(nnz_u) * 2);
+  rhs.assign(static_cast<size_t>(bank_solver.n) * 2, 0.0);
+  sol.assign(static_cast<size_t>(bank_solver.n) * 2, 0.0);
+
+  if (is_te) {
+    const double im_scale = 1.0 / (omega * kMu0);
+    const Complex a_te(0.0, im_scale);
+    double* av_p = av.data();
+    const double* msig_p = sess.csr_Msig_te.data();
+    const double* s_p = sess.csr_S_te.data();
+    for (int p = 0; p < nnz_u; ++p) {
+      av_p[2 * p] = msig_p[p];
+      av_p[2 * p + 1] = im_scale * s_p[p];
+    }
+    for (int id : sess.bc_dofs) {
+      ub[id] = sess.eval_bc(sess.dof_y[id], sess.dof_z[id], omega, true);
+    }
+    for (int e : sess.bc_elems_te) {
+      const ElementData& el = sess.elems[e];
+      const double* S = &sess.elem_S[el.mat_off];
+      const double* Msig = &sess.elem_Msig[el.mat_off];
+      for (const auto& bc : sess.elem_bc_entries_te[e]) {
+        const int p = bc.loc_idx;
+        const Complex c0 = (a_te * S[p] + Msig[p]) * ub[bc.bc_col];
+        rhs[2 * bc.red_row] -= c0.real();
+        rhs[2 * bc.red_row + 1] -= c0.imag();
+      }
+    }
+  } else {
+    const double im_scale = -omega * kMu0;
+    const Complex b_tm(0.0, im_scale);
+    // In TM mode, H_x is identically 1 throughout the air layer and on the air-earth interface.
+    for (int id = 0; id < sess.ndof; ++id) {
+      if (sess.is_air_dof[id]) ub[id] = Complex(1.0, 0.0);
+    }
+    double* av_p = av.data();
+    const double* sinv_p = sess.csr_Sinv_tm.data();
+    const double* m_p = sess.csr_M_tm.data();
+    for (int p = 0; p < nnz_u; ++p) {
+      av_p[2 * p] = sinv_p[p];
+      av_p[2 * p + 1] = im_scale * m_p[p];
+    }
+    for (int id : sess.bc_dofs) {
+      if (!sess.is_air_dof[id]) ub[id] = sess.eval_bc(sess.dof_y[id], sess.dof_z[id], omega, false);
+    }
+    for (int e : sess.bc_elems_tm) {
+      const ElementData& el = sess.elems[e];
+      const double* Sinv = &sess.elem_Sinv[el.mat_off];
+      const double* M = &sess.elem_M[el.mat_off];
+      for (const auto& bc : sess.elem_bc_entries_tm[e]) {
+        const int p = bc.loc_idx;
+        const Complex c1 = (Sinv[p] + b_tm * M[p]) * ub[bc.bc_col];
+        rhs[2 * bc.red_row] -= c1.real();
+        rhs[2 * bc.red_row + 1] -= c1.imag();
+      }
+    }
+  }
+
+  if (sess.profile_on && !parallel_freqs) sess.prof_asm += (SolverSession::now_s() - ta0);
+
+  double* p11_ptr = (sess.profile_on && !parallel_freqs) ? &sess.prof_p11 : nullptr;
+  double* p23_ptr = (sess.profile_on && !parallel_freqs) ? &sess.prof_p23 : nullptr;
+  const int rc = bank_solver.factor_and_solve(f, sess.keep_factors, av.data(), rhs.data(), sol.data(),
+                                              p11_ptr, p23_ptr);
+  if (rc != 0) {
+    int expected = 0;
+    first_err.compare_exchange_strong(expected, rc);
+    return;
+  }
+  p23_calls.fetch_add(1, std::memory_order_relaxed);
+
+  std::vector<Complex>& u_dst = snap.u[mode];
+  u_dst.assign(sess.ndof, Complex(0.0, 0.0));
+  for (int id = 0; id < sess.ndof; ++id) {
+    const int r = bank_solver.full_to_red[id];
+    u_dst[id] = (r < 0) ? ub[id] : Complex(sol[2 * r], sol[2 * r + 1]);
+  }
+}
+
+}  // namespace
+
+int SolverSession::run_freqs(const char* config_path, const double* freqs, int nfreq) {
+  if (!config_path || !freqs || nfreq <= 0) return 1;
+  std::string base = config_path;
+  const size_t dot = base.rfind(".config");
+  if (dot != std::string::npos) base = base.substr(0, dot);
+  if (!load_mesh_and_material(base)) return 1;
+
   const char* env_solver = std::getenv("MT2D_SOLVER");
   const std::string want_solver = (env_solver && env_solver[0]) ? std::string(env_solver) : solver_name;
   p_te.ensure_backend(want_solver, opt_iparm1, opt_iparm7, opt_iparm20);
@@ -202,35 +330,12 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
   p_te.configure_slots(nfreq, keep_factors, max_workers);
   p_tm.configure_slots(nfreq, keep_factors, max_workers);
 
-  struct SlotTask {
-    int slot;
-    int mode;  // 0 = TE, 1 = TM
-  };
+  std::vector<unsigned char> freq_do_te, freq_do_tm;
   std::vector<SlotTask> slot_tasks;
+  build_freq_mode_schedule(*this, nfreq, freq_do_te, freq_do_tm, slot_tasks);
+
   const int nslots_te = p_te.num_slots();
   const int nslots_tm = p_tm.num_slots();
-  slot_tasks.reserve(static_cast<size_t>(nslots_te + nslots_tm));
-  for (int s = 0; s < nslots_te; ++s) {
-    bool has_work = false;
-    for (int f = s; f < nfreq; f += nslots_te) {
-      if (freq_do_te[static_cast<size_t>(f)]) {
-        has_work = true;
-        break;
-      }
-    }
-    if (has_work) slot_tasks.push_back(SlotTask{s, 0});
-  }
-  for (int s = 0; s < nslots_tm; ++s) {
-    bool has_work = false;
-    for (int f = s; f < nfreq; f += nslots_tm) {
-      if (freq_do_tm[static_cast<size_t>(f)]) {
-        has_work = true;
-        break;
-      }
-    }
-    if (has_work) slot_tasks.push_back(SlotTask{s, 1});
-  }
-
   const int nslot_tasks = static_cast<int>(slot_tasks.size());
   const bool concurrent_solver = p_te.supports_concurrent_slots() && p_tm.supports_concurrent_slots();
   const int nworkers = concurrent_solver ? std::min(nslot_tasks, max_workers) : 1;
@@ -244,7 +349,6 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
 
   const int n2 = static_cast<int>(p2_elems.size());
   const int n4 = nt - n2;
-
   if (response_mem_only) {
     last_nfreq = nfreq;
     last_nstat = static_cast<int>(stations.size());
@@ -254,7 +358,6 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
     last_factors = p_te.total_factors() + p_tm.total_factors();
     last_resp.resize(static_cast<size_t>(nfreq) * static_cast<size_t>(last_nstat) * 5);
   } else if (nfreq > 1) {
-    // Pre-create per-frequency output directories serially to avoid filesystem contention.
     for (int f = 0; f < nfreq; ++f) {
       char sub[32];
       std::snprintf(sub, sizeof(sub), "/f%03d", f);
@@ -265,127 +368,6 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
   std::atomic<int> first_err(0);
   std::atomic<int> p23_calls(0);
   const double t_loop0 = profile_on ? now_s() : 0.0;
-
-  auto solve_one_mode = [&](int f, int mode) {
-    if (first_err.load(std::memory_order_relaxed) != 0) return;
-
-    const double ta0 = (profile_on && !parallel_freqs) ? now_s() : 0.0;
-    const double freq = freqs[f];
-    const double omega = 2.0 * kPi * freq;
-    FreqSnapshot& snap = bank[keep_all_snaps ? static_cast<size_t>(f) : 0];
-    thread_local std::vector<Complex> ub;
-    thread_local std::vector<double> rhs, sol, av_tmp;
-
-    if (mode == 0) {
-      const double im_scale = 1.0 / (omega * kMu0);
-      const Complex a_te(0.0, im_scale);
-      const bool store_av0 = keep_factors && p_te.needs_aval_for_backsolve();
-      std::vector<double>& av0 = store_av0 ? snap.aval[0] : av_tmp;
-      ub.assign(ndof, Complex(0.0, 0.0));
-      const int nnz_u = p_te.nnz_u;
-      av0.resize(static_cast<size_t>(nnz_u) * 2);
-      rhs.assign(static_cast<size_t>(p_te.n) * 2, 0.0);
-      sol.assign(static_cast<size_t>(p_te.n) * 2, 0.0);
-
-      double* av0_p = av0.data();
-      const double* msig_p = csr_Msig_te.data();
-      const double* s_p = csr_S_te.data();
-      for (int p = 0; p < nnz_u; ++p) {
-        av0_p[2 * p] = msig_p[p];
-        av0_p[2 * p + 1] = im_scale * s_p[p];
-      }
-
-      for (int id : bc_dofs) {
-        ub[id] = eval_bc(dof_y[id], dof_z[id], omega, true);
-      }
-      for (int e : bc_elems_te) {
-        const ElementData& el = elems[e];
-        const double* S = &elem_S[el.mat_off];
-        const double* Msig = &elem_Msig[el.mat_off];
-        for (const auto& bc : elem_bc_entries_te[e]) {
-          const int p = bc.loc_idx;
-          const Complex c0 = (a_te * S[p] + Msig[p]) * ub[bc.bc_col];
-          rhs[2 * bc.red_row] -= c0.real();
-          rhs[2 * bc.red_row + 1] -= c0.imag();
-        }
-      }
-      if (profile_on && !parallel_freqs) prof_asm += (now_s() - ta0);
-
-      double* p11_ptr = (profile_on && !parallel_freqs) ? &prof_p11 : nullptr;
-      double* p23_ptr = (profile_on && !parallel_freqs) ? &prof_p23 : nullptr;
-      const int rc = p_te.factor_and_solve(f, keep_factors, av0.data(), rhs.data(), sol.data(),
-                                           p11_ptr, p23_ptr);
-      if (rc != 0) {
-        int expected = 0;
-        first_err.compare_exchange_strong(expected, rc);
-        return;
-      }
-      p23_calls.fetch_add(1, std::memory_order_relaxed);
-
-      std::vector<Complex>& u0 = snap.u[0];
-      u0.assign(ndof, Complex(0.0, 0.0));
-      for (int id = 0; id < ndof; ++id) {
-        const int r = p_te.full_to_red[id];
-        u0[id] = (r < 0) ? ub[id] : Complex(sol[2 * r], sol[2 * r + 1]);
-      }
-    } else {
-      const double im_scale = -omega * kMu0;
-      const Complex b_tm(0.0, im_scale);
-      const bool store_av1 = keep_factors && p_tm.needs_aval_for_backsolve();
-      std::vector<double>& av1 = store_av1 ? snap.aval[1] : av_tmp;
-      ub.assign(ndof, Complex(0.0, 0.0));
-      // In TM mode, H_x is identically 1 throughout the air layer and on the air-earth interface.
-      for (int id = 0; id < ndof; ++id) {
-        if (is_air_dof[id]) ub[id] = Complex(1.0, 0.0);
-      }
-      const int nnz_u = p_tm.nnz_u;
-      av1.resize(static_cast<size_t>(nnz_u) * 2);
-      rhs.assign(static_cast<size_t>(p_tm.n) * 2, 0.0);
-      sol.assign(static_cast<size_t>(p_tm.n) * 2, 0.0);
-
-      double* av1_p = av1.data();
-      const double* sinv_p = csr_Sinv_tm.data();
-      const double* m_p = csr_M_tm.data();
-      for (int p = 0; p < nnz_u; ++p) {
-        av1_p[2 * p] = sinv_p[p];
-        av1_p[2 * p + 1] = im_scale * m_p[p];
-      }
-
-      for (int id : bc_dofs) {
-        if (!is_air_dof[id]) ub[id] = eval_bc(dof_y[id], dof_z[id], omega, false);
-      }
-      for (int e : bc_elems_tm) {
-        const ElementData& el = elems[e];
-        const double* Sinv = &elem_Sinv[el.mat_off];
-        const double* M = &elem_M[el.mat_off];
-        for (const auto& bc : elem_bc_entries_tm[e]) {
-          const int p = bc.loc_idx;
-          const Complex c1 = (Sinv[p] + b_tm * M[p]) * ub[bc.bc_col];
-          rhs[2 * bc.red_row] -= c1.real();
-          rhs[2 * bc.red_row + 1] -= c1.imag();
-        }
-      }
-      if (profile_on && !parallel_freqs) prof_asm += (now_s() - ta0);
-
-      double* p11_ptr = (profile_on && !parallel_freqs) ? &prof_p11 : nullptr;
-      double* p23_ptr = (profile_on && !parallel_freqs) ? &prof_p23 : nullptr;
-      const int rc = p_tm.factor_and_solve(f, keep_factors, av1.data(), rhs.data(), sol.data(),
-                                           p11_ptr, p23_ptr);
-      if (rc != 0) {
-        int expected = 0;
-        first_err.compare_exchange_strong(expected, rc);
-        return;
-      }
-      p23_calls.fetch_add(1, std::memory_order_relaxed);
-
-      std::vector<Complex>& u1 = snap.u[1];
-      u1.assign(ndof, Complex(0.0, 0.0));
-      for (int id = 0; id < ndof; ++id) {
-        const int r = p_tm.full_to_red[id];
-        u1[id] = (r < 0) ? ub[id] : Complex(sol[2 * r], sol[2 * r + 1]);
-      }
-    }
-  };
 
   auto write_one_freq = [&](int f) {
     if (first_err.load(std::memory_order_relaxed) != 0) return;
@@ -398,7 +380,6 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
       if (!compute_station_outputs_mem(f, omega, do_te, do_tm, snap.u[0], snap.u[1])) {
         int expected = 0;
         first_err.compare_exchange_strong(expected, 4);
-        return;
       }
       return;
     }
@@ -411,7 +392,6 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
     if (!write_station_outputs(dir, freq, omega, do_te, do_tm, snap.u[0], snap.u[1], n2, n4)) {
       int expected = 0;
       first_err.compare_exchange_strong(expected, 4);
-      return;
     }
   };
 
@@ -425,14 +405,8 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
       snap.solve_mode[1] = do_tm;
       snap.slot[0] = do_te ? (f + 1) : -1;
       snap.slot[1] = do_tm ? (f + 1) : -1;
-      if (!do_te) {
-        snap.aval[0].clear();
-        snap.u[0].clear();
-      }
-      if (!do_tm) {
-        snap.aval[1].clear();
-        snap.u[1].clear();
-      }
+      if (!do_te) { snap.aval[0].clear(); snap.u[0].clear(); }
+      if (!do_tm) { snap.aval[1].clear(); snap.u[1].clear(); }
     }
     parallel_for_index(nslot_tasks, nworkers, [&](int tid) {
       const SlotTask& st = slot_tasks[static_cast<size_t>(tid)];
@@ -440,7 +414,8 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
       const auto& do_vec = (st.mode == 0) ? freq_do_te : freq_do_tm;
       for (int f = st.slot; f < nfreq; f += stride) {
         if (do_vec[static_cast<size_t>(f)]) {
-          solve_one_mode(f, st.mode);
+          solve_single_freq_mode(*this, f, freqs[f], st.mode, keep_all_snaps, parallel_freqs,
+                                 first_err, p23_calls);
           if (first_err.load(std::memory_order_relaxed) != 0) return;
         }
       }
@@ -458,18 +433,10 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
       snap.solve_mode[1] = do_tm;
       snap.slot[0] = do_te ? (f + 1) : -1;
       snap.slot[1] = do_tm ? (f + 1) : -1;
-      if (do_te) {
-        solve_one_mode(f, 0);
-      } else {
-        snap.aval[0].clear();
-        snap.u[0].clear();
-      }
-      if (do_tm) {
-        solve_one_mode(f, 1);
-      } else {
-        snap.aval[1].clear();
-        snap.u[1].clear();
-      }
+      if (do_te) solve_single_freq_mode(*this, f, freqs[f], 0, keep_all_snaps, parallel_freqs, first_err, p23_calls);
+      else { snap.aval[0].clear(); snap.u[0].clear(); }
+      if (do_tm) solve_single_freq_mode(*this, f, freqs[f], 1, keep_all_snaps, parallel_freqs, first_err, p23_calls);
+      else { snap.aval[1].clear(); snap.u[1].clear(); }
       if (first_err.load(std::memory_order_relaxed) != 0) break;
       write_one_freq(f);
       if (first_err.load(std::memory_order_relaxed) != 0) break;
@@ -483,35 +450,59 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
   return first_err.load(std::memory_order_relaxed);
 }
 
+namespace {
+struct StationMtResponse {
+  Complex ex = 0.0, hx = 0.0, ey = 0.0, hy = 0.0;
+  double rho_te = 0.0, rho_tm = 0.0, phi_te = 0.0, phi_tm = 0.0;
+};
+
+bool compute_station_mt_response(double omega, bool do_te, bool do_tm,
+                                 const std::vector<StationTerm>& dz_terms,
+                                 int id, double sigma_id,
+                                 const std::vector<Complex>& u0,
+                                 const std::vector<Complex>& u1,
+                                 StationMtResponse& out) {
+  if (!(omega > 0.0) || !std::isfinite(omega)) return false;
+  if (do_tm && (!(sigma_id > 0.0) || !std::isfinite(sigma_id))) return false;
+  const Complex kI = imag_unit();
+  Complex de = 0.0, dh = 0.0;
+  for (const auto& t : dz_terms) {
+    if (do_te) de += u0[t.gdof] * t.coeff;
+    if (do_tm) dh += u1[t.gdof] * t.coeff;
+  }
+  out.hy = do_te ? (de / (kI * omega * kMu0)) : Complex(0.0, 0.0);
+  out.ey = do_tm ? (dh / sigma_id) : Complex(0.0, 0.0);
+  out.ex = do_te ? u0[id] : Complex(0.0, 0.0);
+  out.hx = do_tm ? u1[id] : Complex(0.0, 0.0);
+  if (do_te && !(std::norm(out.hy) > 0.0)) return false;
+  if (do_tm && !(std::norm(out.hx) > 0.0)) return false;
+  const Complex zte = do_te ? (out.ex / out.hy) : Complex(0.0, 0.0);
+  const Complex ztm = do_tm ? (out.ey / out.hx) : Complex(0.0, 0.0);
+  out.rho_te = do_te ? (std::norm(zte) / (omega * kMu0)) : 0.0;
+  out.rho_tm = do_tm ? (std::norm(ztm) / (omega * kMu0)) : 0.0;
+  out.phi_te = do_te ? (std::arg(zte) * 180.0 / kPi) : 0.0;
+  out.phi_tm = do_tm ? (std::arg(ztm) * 180.0 / kPi) : 0.0;
+  return std::isfinite(out.rho_te) && std::isfinite(out.rho_tm) &&
+         std::isfinite(out.phi_te) && std::isfinite(out.phi_tm);
+}
+}  // namespace
+
 bool SolverSession::compute_station_outputs_mem(int f, double omega, bool do_te, bool do_tm,
                                                 const std::vector<Complex>& u0,
                                                 const std::vector<Complex>& u1) {
-  const Complex kI = imag_unit();
   const int nstat = static_cast<int>(stations.size());
   double* dst = last_resp.data() + static_cast<size_t>(f) * static_cast<size_t>(nstat) * 5;
   for (int s = 0; s < nstat; ++s) {
     const int id = stations[s];
-    Complex de = 0.0, dh = 0.0;
-    for (const auto& t : station_dz[s]) {
-      if (do_te) de += u0[t.gdof] * t.coeff;
-      if (do_tm) dh += u1[t.gdof] * t.coeff;
+    StationMtResponse resp;
+    if (!compute_station_mt_response(omega, do_te, do_tm, station_dz[s], id, station_sigma[id], u0, u1, resp)) {
+      return false;
     }
-    const Complex hy = do_te ? (de / (kI * omega * kMu0)) : Complex(0.0, 0.0);
-    const Complex ey = do_tm ? (dh / station_sigma[id]) : Complex(0.0, 0.0);
-    const Complex ex = do_te ? u0[id] : Complex(0.0, 0.0);
-    const Complex hx = do_tm ? u1[id] : Complex(0.0, 0.0);
-    const Complex zte = do_te ? (ex / hy) : Complex(0.0, 0.0);
-    const Complex ztm = do_tm ? (ey / hx) : Complex(0.0, 0.0);
-    const double rho_te = do_te ? (std::norm(zte) / (omega * kMu0)) : 0.0;
-    const double rho_tm = do_tm ? (std::norm(ztm) / (omega * kMu0)) : 0.0;
-    const double phi_te = do_te ? (std::arg(zte) * 180.0 / kPi) : 0.0;
-    const double phi_tm = do_tm ? (std::arg(ztm) * 180.0 / kPi) : 0.0;
-    if (!std::isfinite(rho_te) || !std::isfinite(rho_tm)) return false;
     dst[5 * s + 0] = vy[id];
-    dst[5 * s + 1] = rho_te;
-    dst[5 * s + 2] = rho_tm;
-    dst[5 * s + 3] = phi_te;
-    dst[5 * s + 4] = phi_tm;
+    dst[5 * s + 1] = resp.rho_te;
+    dst[5 * s + 2] = resp.rho_tm;
+    dst[5 * s + 3] = resp.phi_te;
+    dst[5 * s + 4] = resp.phi_tm;
   }
   return true;
 }
@@ -523,34 +514,19 @@ bool SolverSession::write_station_outputs(const std::string& dir, double freq, d
                                           int n2, int n4) const {
   FILE* fp = std::fopen((dir + "/2dmt_station_results").c_str(), "wb");
   if (!fp) return false;
-  const Complex kI = imag_unit();
   const int nstat = static_cast<int>(stations.size());
   for (int s = 0; s < nstat; ++s) {
     const int id = stations[s];
-    Complex de = 0.0, dh = 0.0;
-    for (const auto& t : station_dz[s]) {
-      if (do_te) de += u0[t.gdof] * t.coeff;
-      if (do_tm) dh += u1[t.gdof] * t.coeff;
-    }
-    const Complex hy = do_te ? (de / (kI * omega * kMu0)) : Complex(0.0, 0.0);
-    const Complex ey = do_tm ? (dh / station_sigma[id]) : Complex(0.0, 0.0);
-    const Complex ex = do_te ? u0[id] : Complex(0.0, 0.0);
-    const Complex hx = do_tm ? u1[id] : Complex(0.0, 0.0);
-    const Complex zte = do_te ? (ex / hy) : Complex(0.0, 0.0);
-    const Complex ztm = do_tm ? (ey / hx) : Complex(0.0, 0.0);
-    const double rho_te = do_te ? (std::norm(zte) / (omega * kMu0)) : 0.0;
-    const double rho_tm = do_tm ? (std::norm(ztm) / (omega * kMu0)) : 0.0;
-    const double phi_te = do_te ? (std::arg(zte) * 180.0 / kPi) : 0.0;
-    const double phi_tm = do_tm ? (std::arg(ztm) * 180.0 / kPi) : 0.0;
-    if (!std::isfinite(rho_te) || !std::isfinite(rho_tm)) {
+    StationMtResponse resp;
+    if (!compute_station_mt_response(omega, do_te, do_tm, station_dz[s], id, station_sigma[id], u0, u1, resp)) {
       std::fclose(fp);
       return false;
     }
     std::fprintf(fp,
         "%d %.17e %.17e %.17e %.17e %.17e %.17e %.17e %.17e %.17e %.17e %.17e %.17e %.17e %.17e\n",
-        id, vy[id], vz[id], rho_te, rho_tm, phi_te, phi_tm,
-        ex.real(), ex.imag(), hx.real(), hx.imag(),
-        ey.real(), ey.imag(), hy.real(), hy.imag());
+        id, vy[id], vz[id], resp.rho_te, resp.rho_tm, resp.phi_te, resp.phi_tm,
+        resp.ex.real(), resp.ex.imag(), resp.hx.real(), resp.hx.imag(),
+        resp.ey.real(), resp.ey.imag(), resp.hy.real(), resp.hy.imag());
   }
   std::fclose(fp);
 

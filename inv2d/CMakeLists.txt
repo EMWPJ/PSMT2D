@@ -84,6 +84,9 @@ add_library(inv2d STATIC
   src/dp1_topology.cpp
   src/dp1_invert.cpp
   src/dp1_invert_io.cpp
+  src/amr_auto_mesh.cpp
+  src/amr_refine.cpp
+  src/amr_mgopt_invert.cpp
   src/nested_mgopt_utils.cpp
   src/nested_mgopt_regularization.cpp
   src/nested_mgopt_coarse.cpp

@@ -4,7 +4,10 @@
 
 #include "inv2d/meshio.hpp"
 #include <cctype>
+#include <cerrno>
+#include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -30,16 +33,20 @@ bool next_body(std::istream& in, std::string& body) {
   return false;
 }
 bool parse_int(const std::string& s, int& v) {
+  errno = 0;
   char* end = nullptr;
   const long x = std::strtol(s.c_str(), &end, 10);
-  if (end == s.c_str() || *end != '\0') return false;
+  if (errno == ERANGE || end == s.c_str() || *end != '\0') return false;
+  if (x < static_cast<long>(std::numeric_limits<int>::min()) ||
+      x > static_cast<long>(std::numeric_limits<int>::max())) return false;
   v = static_cast<int>(x);
   return true;
 }
 bool parse_double(const std::string& s, double& v) {
+  errno = 0;
   char* end = nullptr;
   const double x = std::strtod(s.c_str(), &end);
-  if (end == s.c_str() || *end != '\0') return false;
+  if (errno == ERANGE || end == s.c_str() || *end != '\0' || !std::isfinite(x)) return false;
   v = x;
   return true;
 }

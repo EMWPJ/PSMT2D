@@ -27,6 +27,10 @@ int MgoptDriver::eval_session_data_masked(HP3DataSession& sess, const Vector& fu
   double l2_phi = 0.0;
   Vector dummy_g;
   if (sess.evaluate(full_m, false, l2_phi, dummy_g, res_out, pred_out, error) != 0) return 1;
+  if (data_mask.size() != res_out.size()) {
+    error = "eval_session_data_masked: data_mask size mismatch";
+    return 1;
+  }
   Vector gcov;
   if (huber_delta > 0.0) {
     huber_misfit_and_weights(res_out, huber_delta, phi_out, gcov, irls_w_out);
@@ -43,12 +47,7 @@ int MgoptDriver::eval_session_data_masked(HP3DataSession& sess, const Vector& fu
       gcov[i] = 0.0;
       irls_w_out[i] = 0.0;
     } else {
-      const double r = res_out[i];
-      if (huber_delta > 0.0 && std::abs(r) > huber_delta) {
-        phi_out += wm * (2.0 * huber_delta * std::abs(r) - huber_delta * huber_delta);
-      } else {
-        phi_out += wm * r * r;
-      }
+      phi_out += wm * huber_loss_scalar(res_out[i], huber_delta);
       gcov[i] *= wm;
       irls_w_out[i] *= wm;
     }
@@ -447,6 +446,13 @@ bool MgoptDriver::run_phase1_coarse_fmg() {
           const double ratio = std::max(0.25, std::min(0.5, eq_ratio));
           lambda = std::max(lambda_min, lambda * ratio);
         }
+      }
+    }
+    if (env_flag_enabled("PSMT2D_REFRESH_SENS") && (sens_beta > 0.0 || tail_anchored_mass)) {
+      // Refresh sensitivity weights once on the converged coarse model before fine-grid Phase 2.
+      sens_initialized = false;
+      if (!init_v3_regularization(coarse_session, full_c, /*sess_is_fine=*/false, bg_log10)) {
+        return false;
       }
     }
     accumulate_coarse_counts(coarse_session);

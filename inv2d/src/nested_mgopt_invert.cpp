@@ -46,11 +46,21 @@ void fail_status(InvertStatus& status, int code, const std::string& message) {
 
 }  // namespace
 
+int invert_amr_mgopt(const Control& control, const std::string& lib_path, InvertStatus& status);
+
 int invert_nested_mgopt(const Control& control, const std::string& lib_path, InvertStatus& status) {
+  if (env_flag_enabled("PSMT2D_AMR_V4")) {
+    return invert_amr_mgopt(control, lib_path, status);
+  }
   status = InvertStatus();
   if (lib_path.empty()) {
     fail_status(status, 2, "Missing forward library path (INV2D_MT2D_LIB)");
     return 2;
+  }
+  if (control.mesh_path == "auto" || control.mesh_path == "AUTO" ||
+      control.coarse_mesh == "auto" || control.coarse_mesh == "AUTO") {
+    fail_status(status, 1, "mesh auto requires PSMT2D_AMR_V4=1");
+    return 1;
   }
 
   std::string error;
@@ -91,8 +101,14 @@ int invert_nested_mgopt(const Control& control, const std::string& lib_path, Inv
     return 2;
   }
 
-  EarthMeshData fine_e = extract_earth(fine_mesh);
-  EarthMeshData coarse_e = extract_earth(coarse_mesh);
+  EarthMeshData fine_e, coarse_e;
+  try {
+    fine_e = extract_earth(fine_mesh);
+    coarse_e = extract_earth(coarse_mesh);
+  } catch (const std::exception& ex) {
+    fail_status(status, 2, ex.what());
+    return 2;
+  }
   const size_t ne_f = fine_e.full_idx.size();
   const size_t ne_c = coarse_e.full_idx.size();
   if (ne_f < 3 || ne_c < 3) {
@@ -194,8 +210,31 @@ int invert_nested_mgopt(const Control& control, const std::string& lib_path, Inv
       : (control.model == "ps_support" ? PSGradientPenalty::Support : PSGradientPenalty::Squared);
   const double rms_target = control.rms_target > 0.0 ? control.rms_target : 1.0;
 
-  const double bounded_h2_tau = 20.0;
-  const double h2_scale = 3.0e-5;
+  auto env_double = [](const char* name, double fallback) -> double {
+    const char* v = std::getenv(name);
+    if (!v || !*v) return fallback;
+    char* end = nullptr;
+    const double parsed = std::strtod(v, &end);
+    return (end && end != v && std::isfinite(parsed)) ? parsed : fallback;
+  };
+  auto env_bool_override = [](const char* name, bool fallback) -> bool {
+    const char* v = std::getenv(name);
+    if (!v || !*v) return fallback;
+    if (v[0] == '0' && v[1] == '\0') return false;
+    if (v[0] == '1' && v[1] == '\0') return true;
+    return fallback;
+  };
+
+  const double bounded_h2_tau = env_double("PSMT2D_H2_TAU", 20.0);
+  const double h2_scale = env_double("PSMT2D_H2_SCALE", 3.0e-5);
+  const double sens_beta = env_double("PSMT2D_SENS_BETA", 0.70);
+  const double sens_wmin = env_double("PSMT2D_SENS_WMIN", 0.08);
+  const double sens_wmax = env_double("PSMT2D_SENS_WMAX", 12.0);
+  const double mass_alpha = env_double("PSMT2D_MASS_ALPHA", use_survey_domain ? 8.0 : 1.0);
+  const bool tail_anchored_mass = env_bool_override("PSMT2D_TAIL_MASS", true);
+  const double shallow_y_boost = env_double("PSMT2D_SHALLOW_Y_BOOST", 3.0);
+  const double shallow_z_scale = env_double("PSMT2D_SHALLOW_Z_SCALE", 1.2);
+
   MgoptDriver driver{
       control, fine_mesh, coarse_mesh, data, freqs, freq_index,
       fine_e, coarse_e, pull_c2f, pull_f2c, ps_f, ps_c, H_f, H_c, req_f, req_c,
@@ -231,14 +270,14 @@ int invert_nested_mgopt(const Control& control, const std::string& lib_path, Inv
       /*skin_coarse_factor=*/1.0,
       /*use_band1_lf=*/true,
       /*h2_scale=*/h2_scale,
-      /*sens_beta=*/0.70,
-      /*sens_wmin=*/0.08,
-      /*sens_wmax=*/12.0,
-      /*mass_alpha=*/use_survey_domain ? 8.0 : 1.0,
+      /*sens_beta=*/sens_beta,
+      /*sens_wmin=*/sens_wmin,
+      /*sens_wmax=*/sens_wmax,
+      /*mass_alpha=*/mass_alpha,
       /*bounded_h2_tau=*/bounded_h2_tau,
-      /*tail_anchored_mass=*/true,
-      /*shallow_y_boost=*/3.0,
-      /*shallow_z_scale=*/1.2,
+      /*tail_anchored_mass=*/tail_anchored_mass,
+      /*shallow_y_boost=*/shallow_y_boost,
+      /*shallow_z_scale=*/shallow_z_scale,
       /*w_tri_f_cached=*/{},
       /*w_tri_c_cached=*/{},
       /*sens_initialized=*/false,

@@ -272,7 +272,16 @@ int HP3DataSession::jvp_selected(const std::vector<double>&at,const std::vector<
       error="invalid frequency selection or unavailable HP3 selected tangent";
       return 1;
     }
-    s.ws_jvp_dq.assign(static_cast<size_t>(s.nq), 0.0);
+    const bool fast_nodal_ps = (!s.ps && !s.q1 && !s.cells &&
+        !s.map.ps_quad_w.empty() && s.map.ps_quad_hp3 &&
+        s.map.ps_quad_w.size() == (s.map.earth.tri.size() / 3) * 100 * 9);
+    if (fast_nodal_ps) {
+      if (s.ws_jvp_dq.size() != static_cast<size_t>(s.nq)) {
+        s.ws_jvp_dq.assign(static_cast<size_t>(s.nq), 0.0);
+      }
+    } else {
+      s.ws_jvp_dq.assign(static_cast<size_t>(s.nq), 0.0);
+    }
     s.ws_jvp_dv.assign(static_cast<size_t>(s.nv), 0.0);
     std::vector<double>& dq = s.ws_jvp_dq;
     std::vector<double>& dv = s.ws_jvp_dv;
@@ -322,7 +331,7 @@ int HP3DataSession::jvp_selected(const std::vector<double>&at,const std::vector<
       const double* pw_p = s.map.ps_quad_w.data();
       const double* sq_p = s.map.sigma_quad.data();
       double* dq_p = dq.data();
-      const int nworkers = std::min(inv2d_worker_threads(), 8);
+      const int nworkers = inv2d_worker_threads();
 
       parallel_for_range(n_et, nworkers, [&](size_t beg, size_t end) {
         for (size_t et = beg; et < end; ++et) {

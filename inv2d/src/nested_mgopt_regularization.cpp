@@ -281,8 +281,10 @@ bool MgoptDriver::init_v3_regularization(HP3DataSession& sess, const Vector& fac
   const EarthMeshData& probe_e = sess_is_fine ? fine_e : coarse_e;
   const size_t ne_p = probe_e.full_idx.size();
 
-  bool already_uniform = (factored_full.size() == probe_mesh.y.size());
-  if (already_uniform) {
+  const bool use_factored_as_is = env_flag_enabled("PSMT2D_REFRESH_SENS") &&
+                                  (factored_full.size() == probe_mesh.y.size());
+  bool already_uniform = use_factored_as_is || (factored_full.size() == probe_mesh.y.size());
+  if (already_uniform && !use_factored_as_is) {
     for (size_t i = 0; i < ne_p; ++i) {
       if (std::abs(factored_full[static_cast<size_t>(probe_e.full_idx[i])] - bg_log10) > 1e-10) {
         already_uniform = false;
@@ -359,10 +361,11 @@ bool MgoptDriver::init_v3_regularization(HP3DataSession& sess, const Vector& fac
       const size_t ntf = fine_e.earth.tri.size() / 3;
       mw_tri_f.assign(ntf, 1.0);
       mw_tri_c.assign(ntc, 1.0);
+      const double core_floor = env_flag_enabled("PSMT2D_ZERO_CORE_MASS") ? 1.0e-4 : 0.05;
       auto calc_mw = [&](double sv) -> double {
-        // Tail-anchored mass: light (0.05) inside illuminated core, full (1.0) in unilluminated deep/outer tail.
+        // Tail-anchored mass: core_floor inside illuminated core, full (1.0) in unilluminated deep/outer tail.
         const double r = sv / std::max(1.0e-30, 0.08 * s_ref_f);
-        return 0.05 + 0.95 / (1.0 + r * r);
+        return core_floor + (1.0 - core_floor) / (1.0 + r * r);
       };
       for (size_t t = 0; t < ntf; ++t) {
         const double sv = (s_f[fine_e.earth.tri[3 * t]] + s_f[fine_e.earth.tri[3 * t + 1]] +
@@ -416,15 +419,24 @@ bool MgoptDriver::init_v3_regularization(HP3DataSession& sess, const Vector& fac
           const double yc = (earth.y[a] + earth.y[b] + earth.y[c]) / 3.0;
           const double zc = (earth.z[a] + earth.z[b] + earth.z[c]) / 3.0;
           double z_surf = sts.front().second;
-          if (yc >= sts.back().first) {
+          if (!std::isfinite(yc)) {
+            z_surf = sts.front().second;
+          } else if (yc >= sts.back().first) {
             z_surf = sts.back().second;
           } else if (yc > sts.front().first) {
             auto it = std::upper_bound(
                 sts.begin(), sts.end(), yc,
                 [](double val, const std::pair<double, double>& p) { return val < p.first; });
             const size_t idx = static_cast<size_t>(it - sts.begin());
-            const double f = (yc - sts[idx - 1].first) / (sts[idx].first - sts[idx - 1].first);
-            z_surf = sts[idx - 1].second + f * (sts[idx].second - sts[idx - 1].second);
+            if (idx == 0) {
+              z_surf = sts.front().second;
+            } else if (idx >= sts.size()) {
+              z_surf = sts.back().second;
+            } else {
+              const double dy = sts[idx].first - sts[idx - 1].first;
+              const double f = (dy > 1e-12) ? ((yc - sts[idx - 1].first) / dy) : 0.0;
+              z_surf = sts[idx - 1].second + f * (sts[idx].second - sts[idx - 1].second);
+            }
           }
           const double depth = std::max(0.0, zc - z_surf);
           const double r = depth / z0;

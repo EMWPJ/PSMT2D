@@ -4,6 +4,7 @@
 
 #include "inv2d/invert.hpp"
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <string>
 #include <sys/stat.h>
@@ -45,13 +46,22 @@ int main(int argc, char** argv) {
     return 2;
   }
   const char* env = std::getenv("INV2D_MT2D_LIB");
+  if (env == nullptr || env[0] == '\0') env = std::getenv("PSMT2D_FWD_LIB");
   std::string lib_path = (env != nullptr && env[0] != '\0') ? std::string(env) : resolve_default_fwd_lib(argv[0]);
-  inv2d::InvertStatus status;
-  const int code = inv2d::invert_control(argv[1], lib_path, status);
-  if (code == 0) {
-    std::cout << status.stop << "\nrms " << status.rms << "\n";
-  } else if (!status.message.empty()) {
-    std::cerr << status.message << "\n";
+  try {
+    inv2d::InvertStatus status;
+    const int code = inv2d::invert_control(argv[1], lib_path, status);
+    if (code == 0) {
+      std::cout << status.stop << "\nrms " << status.rms << "\n";
+    } else if (!status.message.empty()) {
+      std::cerr << status.message << "\n";
+    }
+    return code;
+  } catch (const std::exception& ex) {
+    std::cerr << "Fatal error: " << ex.what() << "\n";
+    return 2;
+  } catch (...) {
+    std::cerr << "Fatal error: unknown exception\n";
+    return 2;
   }
-  return code;
 }

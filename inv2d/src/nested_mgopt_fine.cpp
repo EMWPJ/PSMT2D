@@ -235,7 +235,8 @@ bool MgoptDriver::solve_mgopt_coarse_subproblem(const Vector& m_c0, const Vector
 
 // Phase 3: Feasible minimum-structure KKT polishing (min Phi_m s.t. Phi_d <= target_phi_d).
 void MgoptDriver::run_phase3_min_structure_polish() {
-  if (!(rms_f <= rms_target && control.minimum_structure_finish)) return;
+  const bool morozov_p3 = env_flag_enabled("PSMT2D_MOROZOV_P3");
+  if (!(rms_f <= rms_target && (control.minimum_structure_finish || morozov_p3))) return;
   const size_t ne_f = fine_e.full_idx.size();
   HP3DataSession fine_session(fine_mesh, data, freqs, req_f);
   Vector full_f = build_full_log10(fine_mesh, fine_e.full_idx, m_f);
@@ -244,7 +245,9 @@ void MgoptDriver::run_phase3_min_structure_polish() {
   if (eval_session_data(fine_session, full_f, true, phi_d_f, raw_gf, res_f, irls_w_f, pred_f) == 0) {
     for (size_t i = 0; i < ne_f; ++i) g_d_f[i] = raw_gf[static_cast<size_t>(fine_e.full_idx[i])];
     freq_energy_f = compute_freq_energy(res_f, irls_w_f);
-    for (int pstep = 1; pstep <= 3; ++pstep) {
+    const int max_psteps = morozov_p3 ? 6 : 3;
+    double lam_boost = 1.0;
+    for (int pstep = 1; pstep <= max_psteps; ++pstep) {
       Vector gm_f;
       ModelHessian H_f_cur;
       eval_model_term(ps_f, H_f, m_f, fine_e.prior, phi_m_f, gm_f, H_f_cur, true);
@@ -253,7 +256,14 @@ void MgoptDriver::run_phase3_min_structure_polish() {
       FactoredModelPreconditioner prec_hm(H_f_use, 1.0, Vector(ne_f, 1e-8 * hmax_f));
       Vector hinv_gd;
       prec_hm.solve(g_d_f, hinv_gd);
-      const double lam_pol = kkt_polish_lambda(gm_f, g_d_f, hinv_gd, lambda);
+      double lam_pol = kkt_polish_lambda(gm_f, g_d_f, hinv_gd, lambda);
+      if (morozov_p3 && rms_f < 0.96 * rms_target) {
+        // Active Morozov discrepancy-boundary continuation: when overfit (RMS < 0.96*target),
+        // ramp lambda upward so GNCG pushes the model smoothly back onto the Occam boundary.
+        const double gap_ratio = std::max(1.0, (target_phi_d / std::max(1e-12, phi_d_f)));
+        lam_boost = std::min(64.0, std::max(lam_boost, 2.0) * std::min(4.0, 1.5 * gap_ratio));
+        lam_pol = std::max(lam_pol, lambda * lam_boost);
+      }
 
       Vector gf_pol(ne_f);
       for (size_t i = 0; i < ne_f; ++i) gf_pol[i] = g_d_f[i] + lam_pol * gm_f[i];
@@ -277,7 +287,7 @@ void MgoptDriver::run_phase3_min_structure_polish() {
         if (max_s > 1.0) alpha = 1.0 / max_s;
         Vector mf_tr(ne_f), iw_tr;
         double pd_tr = 0.0, pm_tr = 0.0;
-        for (int bt = 0; bt < 6 && alpha > 1e-4; ++bt) {
+        for (int bt = 0; bt < 8 && alpha > 1e-4; ++bt) {
           for (size_t i = 0; i < ne_f; ++i) {
             mf_tr[i] = std::max(log_min, std::min(log_max, m_f[i] + alpha * pol_dir[i]));
           }
@@ -308,7 +318,14 @@ void MgoptDriver::run_phase3_min_structure_polish() {
       std::fprintf(stderr, "mgopt min_struct %d acc %d rms %.6f phi_m %.6g lam %.4g rel_pm %.3e t %.1fs\n",
                    pstep, pol_acc ? 1 : 0, rms_f, phi_m_f, lambda, rel_pm, elapsed());
       std::fflush(stderr);
-      if (!pol_acc || rel_pm < 0.02 || pstep == 3) break;
+      if (!pol_acc) {
+        if (morozov_p3 && lam_boost > 1.5) {
+          lam_boost *= 0.25;
+          continue;
+        }
+        break;
+      }
+      if (rel_pm < (morozov_p3 ? 0.015 : 0.02) || (morozov_p3 && rms_f >= 0.98 * rms_target) || pstep == max_psteps) break;
       if (eval_session_data(fine_session, full_f, true, phi_d_f, raw_gf, res_f, irls_w_f, pred_f) != 0) break;
       for (size_t i = 0; i < ne_f; ++i) g_d_f[i] = raw_gf[static_cast<size_t>(fine_e.full_idx[i])];
       freq_energy_f = compute_freq_energy(res_f, irls_w_f);

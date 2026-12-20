@@ -17,9 +17,9 @@ double fold_tm(double deg) {
   return x - 180.0;
 }
 double phase_delta(double obs_deg, double pred_deg) {
-  double d = obs_deg - pred_deg;
-  if (d > 90.0) d -= 180.0;
-  else if (d <= -90.0) d += 180.0;
+  double d = std::remainder(obs_deg - pred_deg, 180.0);
+  if (d <= -90.0) d += 180.0;
+  else if (d > 90.0) d -= 180.0;
   return d;
 }
 void apply_time_factor(double& phase_deg, double& tipper_imag, bool positive) {

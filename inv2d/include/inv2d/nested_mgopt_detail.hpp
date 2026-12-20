@@ -61,6 +61,11 @@ struct MgoptStateSummary {
   size_t coarse_jvp = 0;
   bool handed_off_to_fine = false;
   double wall_s = 0.0;
+  // Optional AMR v4 diagnostics (omitted from JSON when < 0 to preserve v3.2 byte-exact output).
+  double final_rms_l2 = -1.0;
+  double huber_delta_final = 0.0;
+  double kappa_final = -1.0;
+  double kappa_local_final = -1.0;
 };
 
 // Euclidean inner product of two equal-length vectors.
@@ -103,7 +108,7 @@ Vector restrict_linear_ps_transpose(const Log10Pull& pull_c2f,
 
 // Matrix-free preconditioned inexact Gauss-Newton-CG solver for the bound-constrained
 // regularized subproblem:
-//   (2 J^T W J + lambda H_m) p = -grad_m   on free variables,  ||p||_inf <= 1.
+//   (2 J^T W J + lambda H_m) p = -grad_m   on free variables,  ||p||_inf <= 2.
 // Uses active-set projection for box bounds [log_min, log_max], optional Huber IRLS
 // weights, optional frequency-importance JVP sampling, and Steihaug l_inf truncation.
 Vector solve_gncg(const ModelHessian& H_m,

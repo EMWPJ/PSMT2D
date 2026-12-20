@@ -338,6 +338,91 @@ void PSRegularization::evaluate_bounded_h2(
  for (double v : grad) finite(v);
  if (with_hessian) for (double v : hessian.value) finite(v);
 }
+void PSRegularization::evaluate_edge_preserving(
+    const ModelHessian& mass_hessian, const std::vector<double>& tri_weights,
+    const std::vector<double>& y_scale, double grad_tau, double h2_scale,
+    double h2_tau, const std::vector<double>& m, const std::vector<double>& prior,
+    double& phi, std::vector<double>& grad, ModelHessian& hessian, bool with_hessian) const {
+ const Data& d = *data_;
+ if (m.size() != static_cast<size_t>(d.n) || prior.size() != m.size()) {
+  throw std::invalid_argument("PS edge_preserving model sizes");
+ }
+ if (!tri_weights.empty() && tri_weights.size() != d.parent.size()) {
+  throw std::invalid_argument("PS edge_preserving triangle weight size mismatch");
+ }
+ if (!y_scale.empty() && y_scale.size() != d.parent.size()) {
+  throw std::invalid_argument("PS edge_preserving y_scale size mismatch");
+ }
+ if (!(grad_tau > 0.0) || !std::isfinite(grad_tau)) {
+  throw std::invalid_argument("PS edge_preserving grad_tau must be positive finite");
+ }
+ std::vector<double> delta(m.size());
+ for (size_t i = 0; i < m.size(); ++i) {
+  finite(m[i]); finite(prior[i]);
+  delta[i] = m[i] - prior[i];
+  finite(delta[i]);
+ }
+ product(mass_hessian, delta, grad);
+ long double sum = 0.0L;
+ for (size_t i = 0; i < delta.size(); ++i) sum += 0.5L * delta[i] * grad[i];
+ phi = static_cast<double>(sum);
+ if (with_hessian) hessian = mass_hessian;
+
+ const double gtau2 = grad_tau * grad_tau;
+ const double h2tau2 = (h2_tau > 0.0 && std::isfinite(h2_tau)) ? (h2_tau * h2_tau) : 0.0;
+ for (size_t t = 0; t < d.parent.size(); ++t) {
+  const Parent& p = d.parent[t];
+  const double w = tri_weights.empty() ? 1.0 : tri_weights[t];
+  if (!(w > 0.0)) continue;
+  const double sy = y_scale.empty() ? 1.0 : y_scale[t];
+  double tri_area = 0.0;
+  for (const auto& q : p.patch) tri_area += q.area;
+  const double area_norm = tri_area * d.inv_l2;
+  if (!(area_norm > 0.0)) continue;
+
+  Eigen::VectorXd values(p.node.size());
+  for (size_t i = 0; i < p.node.size(); ++i) values[i] = delta[p.node[i]];
+  const V9 local = p.pull * values;
+
+  const M9 G = sy * p.smooth_y + p.smooth_z;
+  const V9 Gl = G * local;
+  const double e_g = std::max(0.0, 0.5 * local.dot(Gl));
+  const double cap_g = gtau2 * area_norm;
+  const double u_g = e_g / cap_g;
+  const double s_g = std::sqrt(1.0 + u_g);
+  const double w_g = w / s_g;
+  phi += w * (2.0 * e_g / (s_g + 1.0));
+
+  V9 g_loc = w_g * Gl;
+  M9 H_loc = M9::Zero();
+  if (with_hessian) H_loc.noalias() = w_g * G;
+
+  if (h2_scale > 0.0 && p.curvature) {
+   const M9 A = (w * h2_scale) * (*p.curvature);
+   const V9 Al = A * local;
+   if (h2tau2 > 0.0) {
+    const double e_h2 = std::max(0.0, 0.5 * local.dot(Al));
+    const double cap_h2 = std::max(1.0, w) * h2tau2 * area_norm;
+    const double u_h2 = e_h2 / cap_h2;
+    const double inv1u = 1.0 / (1.0 + u_h2);
+    const double w_h2 = inv1u * inv1u;
+    phi += e_h2 * inv1u;
+    g_loc.noalias() += w_h2 * Al;
+    if (with_hessian) H_loc.noalias() += w_h2 * A;
+   } else {
+    phi += 0.5 * local.dot(Al);
+    g_loc.noalias() += Al;
+    if (with_hessian) H_loc.noalias() += A;
+   }
+  }
+  const Eigen::VectorXd pulled = p.pull.transpose() * g_loc;
+  for (size_t i = 0; i < p.node.size(); ++i) grad[p.node[i]] += pulled[i];
+  if (with_hessian) add_local(hessian, p, H_loc);
+ }
+ finite(phi);
+ for (double v : grad) finite(v);
+ if (with_hessian) for (double v : hessian.value) finite(v);
+}
 void PSRegularization::evaluate(const std::vector<double>&m,const std::vector<double>&prior,bool soft,double&phi,std::vector<double>&grad,ModelHessian&h,bool with_hessian)const{
  evaluate(m,prior,soft?PSGradientPenalty::SoftL1:PSGradientPenalty::Squared,phi,grad,h,with_hessian);
 }
