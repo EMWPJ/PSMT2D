@@ -84,22 +84,22 @@ Each case defaults to strict single-core serial mode (`OMP_NUM_THREADS=1`, `MKL_
 python3 scripts/check_run.py m1_commemi2d1
 mv examples/m1_commemi2d1/out examples/m1_commemi2d1/out_t1
 
-# Frequency-level parallel run (v3.2 native arm64 UMFPACK, 8 threads: 4.18x wall / 5.50x freq-kernel on M1;
-# 4.68x on M5 Topo, 4.44x on COPROD2 orig, 4.46x on M2; 4.53x-5.41x at 12-13 threads)
-./examples/run_case.sh m1_commemi2d1 --threads 8
+# Frequency-level parallel run (native arm64 UMFPACK, 12 threads: 4.99x-6.35x wall speedup
+# across 9 serial-vs-parallel benchmarks; 6.11x aggregate; bit-for-bit deterministic)
+./examples/run_case.sh m1_commemi2d1 --threads 12
 python3 scripts/check_run.py m1_commemi2d1
 ```
 
-Available default cases (`python3 scripts/check_run.py <case>` verifies `v3.2` default configurations):
+Available default cases (`examples/run_case.sh` runs `Auto-L0` adaptive `AMR-MG/Opt` with separable anisotropic Huber-TV regularization; `python3 scripts/check_run.py <case>` verifies locked default outputs):
 
-| Case | Description | Fine / Coarse Earth Verts (Total Air+Earth) | Expected Final RMS | Expected $\Phi_m$ | Fine / Coarse Fwds |
+| Case | Description | Adaptive Earth Verts | Expected Final RMS | Expected $\Phi_m$ | 1T / 12T Wall (s) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `m1_commemi2d1` | COMMEMI 2D-1 resistive/conductive blocks | 7,053 / 1,385 (12,283 / 1,988) | 0.9670 | 63.08 | 8 / 19 |
-| `m2_threeblock` | Three-block resistivity model | 8,113 / 1,473 (13,358 / 1,622) | 0.7559 | 37.95 | 6 / 17 |
-| `m3_dipping` | Dipping conductive fault | 4,957 / 578 (5,177 / 666) | 0.9912 | 646.40 | 44 / 36 |
-| `m4_continuous` | Smooth continuous-gradient medium | 4,957 / 578 (5,177 / 666) | 1.0170 | 74.28 | 32 / 22 |
-| `m5_topography` | 1.2 km ridge-valley 2D topography | 4,874 / 586 (5,133 / 679) | 0.9901 | 120.11 | 21 / 15 |
-| `coprod2` | COPROD2 field MT dataset (Saskatchewan) | 7,434 / 1,994 (8,164 / 2,364) | 1.4407 | 4,029.64 | 37 / 35 |
+| `m1_commemi2d1` | COMMEMI 2D-1 resistive/conductive blocks | 3,042 | 0.9984 | 0.79 | 13.18 / 2.64 |
+| `m2_threeblock` | Three-block resistivity model | 5,288 | 0.9824 | 1.10 | 45.21 / 7.18 |
+| `m3_dipping` | Dipping conductive fault | 3,256 | 0.9941 | 1.02 | 16.80 / 3.18 |
+| `m4_continuous` | Smooth continuous-gradient medium | 3,256 | 1.0073 | 0.78 | 33.18 / 6.06 |
+| `m5_topography` | 1.2 km ridge-valley 2D topography | 2,976 | 0.9963 | 0.34 | 9.68 / 1.85 |
+| `coprod2` | COPROD2 field MT dataset (Saskatchewan) | 8,592 | 1.0905 | 5.23 | 316.91 / 49.94 |
 
 To plot the recovered resistivity section:
 
@@ -242,7 +242,7 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 ## Verified Build & Benchmark Environment
 
 - **Workstation**: Apple M5 Pro (18-core ARM64 CPU, 48 GB RAM), macOS 27.0.1
-- **PSMT2D-MGOpt binary (`v3.2`)**: Native `arm64` Mach-O executable (AppleClang 21.0.0, CMake 4.0.2, **Eigen 5.0.1**, **SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` with built-in Eigen `SparseLU` fallback; zero Rosetta 2 translation required; optional MUMPS and Intel oneMKL PARDISO backends remain supported)
+- **PSMT2D-MGOpt binary**: Native `arm64` Mach-O executable (AppleClang 21.0.0, CMake 4.0.2, **Eigen 5.0.1**, **SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` with built-in Eigen `SparseLU` fallback; zero Rosetta 2 translation required; optional MUMPS and Intel oneMKL PARDISO backends remain supported)
 - **SimPEG baseline & post-processing**: Native `arm64` Python 3.13.12, NumPy 2.4.6, SciPy 1.17.1, Matplotlib 3.10.8, `discretize` 0.12.0, SimPEG 0.25.2, `pymatsolver` 0.4.0 (`RobustMumps`)
 
 See [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md) for full checksums, verification criteria, and benchmark provenance.

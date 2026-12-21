@@ -49,18 +49,17 @@ void fail_status(InvertStatus& status, int code, const std::string& message) {
 int invert_amr_mgopt(const Control& control, const std::string& lib_path, InvertStatus& status);
 
 int invert_nested_mgopt(const Control& control, const std::string& lib_path, InvertStatus& status) {
-  if (env_flag_enabled("PSMT2D_AMR_V4")) {
+  const char* amr_env = std::getenv("PSMT2D_AMR_V4");
+  const bool disable_amr = (amr_env && amr_env[0] == '0' && amr_env[1] == '\0');
+  const bool explicit_auto = (control.mesh_path == "auto" || control.mesh_path == "AUTO" ||
+                              control.coarse_mesh == "auto" || control.coarse_mesh == "AUTO");
+  if (!disable_amr || explicit_auto) {
     return invert_amr_mgopt(control, lib_path, status);
   }
   status = InvertStatus();
   if (lib_path.empty()) {
     fail_status(status, 2, "Missing forward library path (INV2D_MT2D_LIB)");
     return 2;
-  }
-  if (control.mesh_path == "auto" || control.mesh_path == "AUTO" ||
-      control.coarse_mesh == "auto" || control.coarse_mesh == "AUTO") {
-    fail_status(status, 1, "mesh auto requires PSMT2D_AMR_V4=1");
-    return 1;
   }
 
   std::string error;

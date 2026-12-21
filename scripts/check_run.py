@@ -8,12 +8,12 @@ import pathlib
 import sys
 
 REF_DEFAULT = {
-    "m1_commemi2d1": {"rms": 0.966959, "phi_m": 63.0794},
-    "m2_threeblock": {"rms": 0.755912, "phi_m": 37.9486},
-    "m3_dipping":    {"rms": 0.991243, "phi_m": 646.40},
-    "m4_continuous": {"rms": 1.016962, "phi_m": 74.2828},
-    "m5_topography": {"rms": 0.990073, "phi_m": 120.1071},
-    "coprod2":       {"rms": 1.440746, "phi_m": 4029.6423},
+    "m1_commemi2d1": {"rms": 0.9984, "phi_m": 0.79},
+    "m2_threeblock": {"rms": 0.9824, "phi_m": 1.10},
+    "m3_dipping":    {"rms": 0.9941, "phi_m": 1.02},
+    "m4_continuous": {"rms": 1.0073, "phi_m": 0.78},
+    "m5_topography": {"rms": 0.9963, "phi_m": 0.34},
+    "coprod2":       {"rms": 1.0905, "phi_m": 5.23},
 }
 
 REF_ABLATION = {

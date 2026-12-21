@@ -84,22 +84,22 @@ ctest --test-dir build --output-on-failure
 python3 scripts/check_run.py m1_commemi2d1
 mv examples/m1_commemi2d1/out examples/m1_commemi2d1/out_t1
 
-# 跨频点多线程并行运行（v3.2 原生 arm64 UMFPACK，8 线程：M1 端到端 4.18x / 频点核 5.50x；
-# M5 地形 4.68x，COPROD2 原始 4.44x，M2 4.46x；12-13 线程达 4.53x-5.41x）
-./examples/run_case.sh m1_commemi2d1 --threads 8
+# 跨频点多线程并行运行（原生 arm64 UMFPACK，12 线程：9 项单线程-多线程基准加速 4.99x-6.35x，
+# 合计 6.11x，且 RMS、ROI RMSE、粗糙度与自适应顶点数按位一致）
+./examples/run_case.sh m1_commemi2d1 --threads 12
 python3 scripts/check_run.py m1_commemi2d1
 ```
 
-内置默认算例一览（`python3 scripts/check_run.py <case>` 校验 `v3.2` 默认配置）：
+内置默认算例一览（`examples/run_case.sh` 默认运行 `Auto-L0` 自适应 `AMR-MG/Opt` 与可分各向异性 Huber-TV 正则化；`python3 scripts/check_run.py <case>` 自动验收默认配置）：
 
-| 算例 | 说明 | 细 / 粗地下顶点（含空气总顶点数） | 预期最终 RMS | 预期 $\Phi_m$ | 细 / 粗正演次数 |
+| 算例 | 说明 | 自适应地下顶点数 | 预期最终 RMS | 预期 $\Phi_m$ | 1T / 12T 耗时（s） |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `m1_commemi2d1` | COMMEMI 2D-1 低阻棱柱模型 | 7,053 / 1,385（12,283 / 1,988） | 0.9670 | 63.08 | 8 / 19 |
-| `m2_threeblock` | 经典三块体模型 | 8,113 / 1,473（13,358 / 1,622） | 0.7559 | 37.95 | 6 / 17 |
-| `m3_dipping` | 倾斜低阻断层模型 | 4,957 / 578（5,177 / 666） | 0.9912 | 646.40 | 44 / 36 |
-| `m4_continuous` | 光滑连续梯度介质模型 | 4,957 / 578（5,177 / 666） | 1.0170 | 74.28 | 32 / 22 |
-| `m5_topography` | 1.2 km 山脊-河谷二维地形模型 | 4,874 / 586（5,133 / 679） | 0.9901 | 120.11 | 21 / 15 |
-| `coprod2` | COPROD2 实测剖面（萨斯喀彻温） | 7,434 / 1,994（8,164 / 2,364） | 1.4407 | 4,029.64 | 37 / 35 |
+| `m1_commemi2d1` | COMMEMI 2D-1 低阻棱柱模型 | 3,042 | 0.9984 | 0.79 | 13.18 / 2.64 |
+| `m2_threeblock` | 经典三块体模型 | 5,288 | 0.9824 | 1.10 | 45.21 / 7.18 |
+| `m3_dipping` | 倾斜低阻断层模型 | 3,256 | 0.9941 | 1.02 | 16.80 / 3.18 |
+| `m4_continuous` | 光滑连续梯度介质模型 | 3,256 | 1.0073 | 0.78 | 33.18 / 6.06 |
+| `m5_topography` | 1.2 km 山脊-河谷二维地形模型 | 2,976 | 0.9963 | 0.34 | 9.68 / 1.85 |
+| `coprod2` | COPROD2 实测剖面（萨斯喀彻温） | 8,592 | 1.0905 | 5.23 | 316.91 / 49.94 |
 
 绘制反演电阻率剖面：
 
@@ -242,7 +242,7 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 ## 已验证的构建与基准环境
 
 - **工作站**：Apple M5 Pro（18 核 ARM64 CPU，48 GB 内存），macOS 27.0.1
-- **PSMT2D-MGOpt 二进制（`v3.2`）**：原生 `arm64` Mach-O 可执行文件（AppleClang 21.0.0、CMake 4.0.2、**Eigen 5.0.1**、**SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` 并内置 Eigen `SparseLU` 兜底，无需 Rosetta 2 转译；仍兼容可选 MUMPS 与 Intel oneMKL PARDISO 后端）
+- **PSMT2D-MGOpt 二进制**：原生 `arm64` Mach-O 可执行文件（AppleClang 21.0.0、CMake 4.0.2、**Eigen 5.0.1**、**SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` 并内置 Eigen `SparseLU` 兜底，无需 Rosetta 2 转译；仍兼容可选 MUMPS 与 Intel oneMKL PARDISO 后端）
 - **SimPEG 基线与后处理**：原生 `arm64` Python 3.13.12、NumPy 2.4.6、SciPy 1.17.1、Matplotlib 3.10.8、`discretize` 0.12.0、SimPEG 0.25.2、`pymatsolver` 0.4.0（`RobustMumps`）
 
 完整校验和、验收容差与算例来源说明见 [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md)。
