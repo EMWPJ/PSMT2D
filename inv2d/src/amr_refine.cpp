@@ -483,6 +483,48 @@ std::vector<char> mark_amr_triangles(
   } else {
     select_dorfler_and_skin_marks(earth_scores, dorfler_theta, max_mark_frac, marked_full, stats);
   }
+
+  // 1-ring edge-neighbor dilation over illuminated earth triangles to prevent abrupt
+  // coarse-to-fine sawtooth transitions inside anomalies and beneath station footprints.
+  if (max_mark_frac > 0.0 && !earth_scores.empty()) {
+    std::vector<double> tri_sgate(n_full_tri, 0.0);
+    for (const auto& ts : earth_scores) tri_sgate[ts.full_t] = ts.s_gate;
+    std::unordered_map<uint64_t, std::vector<size_t>> e2t;
+    e2t.reserve(n_full_tri * 2);
+    for (size_t t = 0; t < n_full_tri; ++t) {
+      if (mesh.attr[t] < 0) continue;
+      const int v[3] = {mesh.tri[3 * t], mesh.tri[3 * t + 1], mesh.tri[3 * t + 2]};
+      for (int e = 0; e < 3; ++e) e2t[edge_key(v[e], v[(e + 1) % 3])].push_back(t);
+    }
+    const size_t dilate_cap = std::max<size_t>(
+        1, static_cast<size_t>(std::ceil(std::min(0.65, max_mark_frac * 1.45) *
+                                         static_cast<double>(earth_scores.size()))));
+    size_t n_cur = 0;
+    for (char c : marked_full) {
+      if (c) ++n_cur;
+    }
+    std::vector<size_t> orig_marked;
+    orig_marked.reserve(n_cur);
+    for (size_t t = 0; t < n_full_tri; ++t) {
+      if (marked_full[t]) orig_marked.push_back(t);
+    }
+    for (size_t t : orig_marked) {
+      if (n_cur >= dilate_cap) break;
+      const int v[3] = {mesh.tri[3 * t], mesh.tri[3 * t + 1], mesh.tri[3 * t + 2]};
+      for (int e = 0; e < 3 && n_cur < dilate_cap; ++e) {
+        auto it = e2t.find(edge_key(v[e], v[(e + 1) % 3]));
+        if (it == e2t.end()) continue;
+        for (size_t nb : it->second) {
+          if (n_cur >= dilate_cap) break;
+          if (!marked_full[nb] && mesh.attr[nb] >= 0 && tri_sgate[nb] >= 0.15) {
+            marked_full[nb] = 1;
+            ++n_cur;
+          }
+        }
+      }
+    }
+    if (stats) stats->n_marked_total = n_cur;
+  }
   return marked_full;
 }
 

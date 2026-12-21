@@ -721,7 +721,7 @@ double eval_local_h(const AutoL0SeedLayout& lay, double y, double z) {
   double best = 1.0e30;
   for (size_t i = 0; i < lay.surf_seg_len.size(); ++i) {
     const double d = std::hypot(y - lay.surf_seg_ym[i], z - lay.surf_seg_zm[i]);
-    best = std::min(best, lay.surf_seg_len[i] + 0.34 * d);
+    best = std::min(best, lay.surf_seg_len[i] + 0.22 * d);
   }
   return best;
 }
@@ -965,7 +965,7 @@ AutoL0SeedLayout build_auto_l0_boundary_and_seeds(
         }
         y_cur += std::max(0.85 * h_loc, 0.5 * h_core);
       }
-      dz = std::max(dz * 1.28, 0.30 * zeta);
+      dz = std::max(dz * 1.18, 0.20 * zeta);
       zeta += dz;
       ++row_idx;
     }

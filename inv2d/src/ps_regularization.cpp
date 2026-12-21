@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <set>
@@ -370,6 +371,10 @@ void PSRegularization::evaluate_edge_preserving(
 
  const double gtau2 = grad_tau * grad_tau;
  const double h2tau2 = (h2_tau > 0.0 && std::isfinite(h2_tau)) ? (h2_tau * h2_tau) : 0.0;
+ const bool sep_tv = []() {
+  const char* raw = std::getenv("PSMT2D_AMR_SEP_TV");
+  return !(raw && raw[0] == '0' && raw[1] == '\0');
+ }();
  for (size_t t = 0; t < d.parent.size(); ++t) {
   const Parent& p = d.parent[t];
   const double w = tri_weights.empty() ? 1.0 : tri_weights[t];
@@ -384,18 +389,36 @@ void PSRegularization::evaluate_edge_preserving(
   for (size_t i = 0; i < p.node.size(); ++i) values[i] = delta[p.node[i]];
   const V9 local = p.pull * values;
 
-  const M9 G = sy * p.smooth_y + p.smooth_z;
-  const V9 Gl = G * local;
-  const double e_g = std::max(0.0, 0.5 * local.dot(Gl));
-  const double cap_g = gtau2 * area_norm;
-  const double u_g = e_g / cap_g;
-  const double s_g = std::sqrt(1.0 + u_g);
-  const double w_g = w / s_g;
-  phi += w * (2.0 * e_g / (s_g + 1.0));
-
-  V9 g_loc = w_g * Gl;
+  V9 g_loc = V9::Zero();
   M9 H_loc = M9::Zero();
-  if (with_hessian) H_loc.noalias() = w_g * G;
+  const double cap_g = gtau2 * area_norm;
+  if (sep_tv) {
+    // Strictly convex separable anisotropic Huber-TV:
+    //   w_t * [ sy * psi(e_y / cap_g) + psi(e_z / cap_g) ]
+    // Allows sharp horizontal interfaces (large |dm/dz|) without weakening
+    // lateral smoothness (sy), and sharp vertical walls (large |dm/dy|)
+    // without breaking vertical continuity inside conductive prisms.
+    const V9 Gyl = p.smooth_y * local;
+    const V9 Gzl = p.smooth_z * local;
+    const double e_y = std::max(0.0, 0.5 * local.dot(Gyl));
+    const double e_z = std::max(0.0, 0.5 * local.dot(Gzl));
+    const double s_y = std::sqrt(1.0 + e_y / cap_g);
+    const double s_z = std::sqrt(1.0 + e_z / cap_g);
+    const double wy_g = (w * sy) / s_y;
+    const double wz_g = w / s_z;
+    phi += (w * sy) * (2.0 * e_y / (s_y + 1.0)) + w * (2.0 * e_z / (s_z + 1.0));
+    g_loc.noalias() = wy_g * Gyl + wz_g * Gzl;
+    if (with_hessian) H_loc.noalias() = wy_g * p.smooth_y + wz_g * p.smooth_z;
+  } else {
+    const M9 G = sy * p.smooth_y + p.smooth_z;
+    const V9 Gl = G * local;
+    const double e_g = std::max(0.0, 0.5 * local.dot(Gl));
+    const double s_g = std::sqrt(1.0 + e_g / cap_g);
+    const double w_g = w / s_g;
+    phi += w * (2.0 * e_g / (s_g + 1.0));
+    g_loc = w_g * Gl;
+    if (with_hessian) H_loc.noalias() = w_g * G;
+  }
 
   if (h2_scale > 0.0 && p.curvature) {
    const M9 A = (w * h2_scale) * (*p.curvature);

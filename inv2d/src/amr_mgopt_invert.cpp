@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
 // See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
 
-// Goal-oriented C1 Powell-Sabin Adaptive Multigrid-Optimization (AMR-MG/Opt, v4):
+// Goal-oriented C1 Powell-Sabin Adaptive Multigrid-Optimization (PSMT2D-MGOpt):
 //   - Starts from a coarse mesh or physics-driven Auto-L0 triangulation (mesh auto).
 //   - Continuous h_surf/delta_min frequency-mesh continuation across Rivara LEB levels.
-//   - Strictly-convex per-level uniform-background sensitivity weighting (beta=0.35,
-//     unit dimensionless zero-core-residual mass, shallow lateral boost, bounded C1 H2).
+//   - Strictly-convex separable anisotropic Huber-TV regularization (grad_tau=0.20,
+//     sy=3.5->1.5, uniform-background sensitivity weighting beta=0.25, w_min=0.25,
+//     w_max=1.0, resistive-zone weight w_res=0.06 anchored to max(bg, prior),
+//     zero-core-residual mass alpha_mass=4.0, mass_cut=0.05).
 //   - Full-hierarchy Nash first-order tau_H MG/Opt V(1,0)-cycle (Level k -> ... -> L0 -> Level k)
 //     using exact discrete adjoint C1 Powell-Sabin transfer operators (P, P^T).
 //   - Sensitivity-normalized residual DWR + C1 ZZ Dorfler (theta=0.5) + residual-active
@@ -615,32 +617,67 @@ void build_v4_level_hessian(const PSRegularization& ps, const Mesh& earth,
                             const Vector& s_vert, double s_ref_lvl,
                             double h2_scale, double tau,
                             Vector& w_tri_out, Vector& sy_tri_out,
-                            ModelHessian& H_out, double& hmax_out) {
+                            ModelHessian& H_out, double& hmax_out,
+                            const Vector* s_mass_vert = nullptr,
+                            double s_ref_mass = 0.0,
+                            const Vector* m_vert = nullptr,
+                            double bg_log10 = 2.0) {
   const size_t nt = earth.tri.size() / 3;
   w_tri_out.assign(nt, 1.0);
+  Vector w_raw(nt, 1.0);
   Vector mw_tri(nt, 1.0);
-  const double beta = parse_env_double("PSMT2D_AMR_BETA", 0.60, 0.0, 1.0);
-  const double w_min = parse_env_double("PSMT2D_AMR_WMIN", 0.14, 0.02, 1.0);
-  const double w_max = parse_env_double("PSMT2D_AMR_WMAX", 8.0, 1.0, 20.0);
-  const double core_floor = parse_env_double("PSMT2D_AMR_CORE_FLOOR", 0.05, 0.0, 0.5);
+  const double beta = parse_env_double("PSMT2D_AMR_BETA", 0.25, 0.0, 1.0);
+  const double w_min = parse_env_double("PSMT2D_AMR_WMIN", 0.25, 0.02, 1.0);
+  const double w_max = parse_env_double("PSMT2D_AMR_WMAX", 1.0, 1.0, 20.0);
+  const double wz_cap = parse_env_double("PSMT2D_AMR_WZ_CAP", 1.0, 0.05, 20.0);
+  const double w_res = parse_env_double("PSMT2D_AMR_W_RES", 0.06, 0.05, 1.0);
+  const double core_floor = parse_env_double("PSMT2D_AMR_CORE_FLOOR", 0.0, 0.0, 0.5);
+  const double mass_alpha = parse_env_double("PSMT2D_AMR_MASS_ALPHA", 4.0, 0.05, 20.0);
+  const double mass_cut = parse_env_double("PSMT2D_AMR_MASS_CUT", 0.05, 0.002, 0.5);
+  const Vector& sm_v = (s_mass_vert && s_mass_vert->size() == s_vert.size()) ? *s_mass_vert : s_vert;
+  const double sm_ref = (s_mass_vert && s_ref_mass > 0.0) ? s_ref_mass : s_ref_lvl;
+  const bool use_w_res = (w_res < 1.0 - 1.0e-12) && (m_vert && m_vert->size() == s_vert.size());
   for (size_t t = 0; t < nt; ++t) {
-    const double sv = (s_vert[static_cast<size_t>(earth.tri[3 * t])] +
-                       s_vert[static_cast<size_t>(earth.tri[3 * t + 1])] +
-                       s_vert[static_cast<size_t>(earth.tri[3 * t + 2])]) / 3.0;
+    const int a = earth.tri[3 * t], b = earth.tri[3 * t + 1], c = earth.tri[3 * t + 2];
+    const double sv = (s_vert[static_cast<size_t>(a)] +
+                       s_vert[static_cast<size_t>(b)] +
+                       s_vert[static_cast<size_t>(c)]) / 3.0;
     const double ratio = std::max(1.0e-12, sv / std::max(1.0e-30, s_ref_lvl));
-    w_tri_out[t] = (beta > 0.0) ? std::max(w_min, std::min(w_max, std::pow(ratio, beta))) : 1.0;
-    const double r = sv / std::max(1.0e-30, 0.08 * s_ref_lvl);
+    w_raw[t] = (beta > 0.0) ? std::max(w_min, std::min(w_max, std::pow(ratio, beta))) : 1.0;
+    w_tri_out[t] = std::min(wz_cap, w_raw[t]);
+    if (use_w_res) {
+      const double mv = ((*m_vert)[static_cast<size_t>(a)] +
+                         (*m_vert)[static_cast<size_t>(b)] +
+                         (*m_vert)[static_cast<size_t>(c)]) / 3.0;
+      const double dm_pos = std::max(0.0, mv - bg_log10);
+      if (dm_pos > 0.0) {
+        const double alpha_r = (dm_pos * dm_pos) / (dm_pos * dm_pos + 0.0625);
+        w_tri_out[t] *= (1.0 - (1.0 - w_res) * alpha_r);
+      }
+    }
+    const double smv = (sm_v[static_cast<size_t>(a)] +
+                        sm_v[static_cast<size_t>(b)] +
+                        sm_v[static_cast<size_t>(c)]) / 3.0;
+    const double r = smv / std::max(1.0e-30, mass_cut * sm_ref);
     mw_tri[t] = core_floor + (1.0 - core_floor) / (1.0 + r * r);
   }
   const double base_h2 = (tau > 0.0) ? 0.0 : h2_scale;
-  const double sy_boost = parse_env_double("PSMT2D_AMR_SY", 2.0, 1.0, 5.0);
-  const double sy_deep = parse_env_double("PSMT2D_AMR_SY_DEEP", 1.50, 1.0, 3.0);
-  sy_tri_out = build_shallow_lateral_boost(earth, stations, sy_boost, 1.20, sy_deep);
-  const double grad_tau = parse_env_double("PSMT2D_AMR_GRAD_TAU", 0.0, 0.0, 1000.0);
+  const double sy_boost = parse_env_double("PSMT2D_AMR_SY", 3.5, 1.0, 32.0);
+  const double sy_deep = parse_env_double("PSMT2D_AMR_SY_DEEP", 1.50, 1.0, 24.0);
+  sy_tri_out = build_shallow_lateral_boost(earth, stations, sy_boost, 1.00, sy_deep);
+  if (wz_cap < w_max - 1.0e-12) {
+    if (sy_tri_out.empty()) sy_tri_out.assign(nt, 1.0);
+    for (size_t t = 0; t < nt; ++t) {
+      if (w_raw[t] > w_tri_out[t]) {
+        sy_tri_out[t] *= (w_raw[t] / std::max(1.0e-12, w_tri_out[t]));
+      }
+    }
+  }
+  const double grad_tau = parse_env_double("PSMT2D_AMR_GRAD_TAU", 0.20, 0.0, 1000.0);
   if (grad_tau > 0.0) {
-    ps.weighted_hessian(H_out, Vector(nt, 0.0), 8.0, 0.0, mw_tri);
+    ps.weighted_hessian(H_out, Vector(nt, 0.0), mass_alpha, 0.0, mw_tri);
   } else {
-    ps.weighted_hessian(H_out, w_tri_out, 8.0, base_h2, mw_tri, sy_tri_out);
+    ps.weighted_hessian(H_out, w_tri_out, mass_alpha, base_h2, mw_tri, sy_tri_out);
   }
   hmax_out = diag_p95_of(H_out);
 }
@@ -650,7 +687,7 @@ void eval_v4_model(const PSRegularization& ps, const ModelHessian& H_base,
                    double h2_scale, double tau,
                    const Vector& m, const Vector& prior,
                    double& phi_m, Vector& grad_m, ModelHessian& H_cur, bool need_H) {
-  const double grad_tau = parse_env_double("PSMT2D_AMR_GRAD_TAU", 0.0, 0.0, 1000.0);
+  const double grad_tau = parse_env_double("PSMT2D_AMR_GRAD_TAU", 0.20, 0.0, 1000.0);
   if (grad_tau > 0.0) {
     ps.evaluate_edge_preserving(H_base, w_tri, sy_tri, grad_tau, h2_scale, tau,
                                 m, prior, phi_m, grad_m, H_cur, need_H);
@@ -1408,7 +1445,7 @@ std::vector<FreqStage> build_amr_level_stages(
   }
   std::vector<FreqStage> stages;
   if (lvl == 0 && !is_full_band_lvl) {
-    if (has_te_data && has_tm_data) {
+    if (has_te_data && has_tm_data && !env_flag_enabled("PSMT2D_AMR_NO_TE_FIRST")) {
       // Inductive-first (TE/Tipper) coarse backbone: immune to shallow galvanic
       // resistor shielding, locking in deep conductive architecture before TM enters.
       FreqStage s1;
@@ -1437,7 +1474,7 @@ std::vector<FreqStage> build_amr_level_stages(
     FreqStage s2;
     build_skin_freq_mask(cur_mesh, data, freqs, freq_index, rho_bg, 1.0, 1.0, s2.mask, s2.n_obs, s2.n_freqs);
     s2.max_steps = 8;
-    s2.stop_mult = 1.15;
+    s2.stop_mult = parse_env_double("PSMT2D_AMR_L0_STOP", 1.80, 1.0, 2.5);
     stages.push_back(std::move(s2));
   } else if (!is_full_band_lvl) {
     FreqStage s;
@@ -1791,6 +1828,16 @@ AmrLevelSetup prepare_amr_level_context(
   const bool reuse_sens = (parse_env_int("PSMT2D_AMR_REUSE_SENS", 1, 0, 1) != 0);
   const bool skip_fine_reprobe =
       reuse_sens && st.in_model_res_mode && (lvl >= 2) && (st.prev_level_steps == 0) && (s_cur.size() == ne);
+  Vector s_mass;
+  double s_ref_mass = 0.0;
+  const bool wres_fix = (parse_env_int("PSMT2D_AMR_WRES_FIX", 1, 0, 1) != 0);
+  double res_ref = st.bg_log10;
+  if (wres_fix && !cur_e.prior.empty()) {
+    double psum = 0.0;
+    for (double v : cur_e.prior) psum += v;
+    const double prior_mean = psum / static_cast<double>(cur_e.prior.size());
+    res_ref = std::max(st.bg_log10, prior_mean);
+  }
   if (lvl == 0 || (setup.is_full_band_lvl && !st.prev_was_full_band && het_sens_mode == 0)) {
     if (!sess) {
       sess = std::make_unique<HP3DataSession>(cur_mesh, data, freqs, setup.req);
@@ -1803,7 +1850,7 @@ AmrLevelSetup prepare_amr_level_context(
   } else if (het_sens_mode == 1) {
     s_cur = probe_model_sensitivity(*sess, cur_mesh, cur_e, data.size(), stations,
                                     m_cur, n_sens_probes, setup.s_ref_lvl, error);
-  } else {
+  } else if (het_sens_mode == 2) {
     double s_ref_bg = 1.0, s_ref_het = 1.0;
     const Vector s_bg = probe_model_sensitivity(*sess, cur_mesh, cur_e, data.size(), stations,
                                                 Vector(ne, st.bg_log10), n_sens_probes, s_ref_bg, error);
@@ -1812,6 +1859,37 @@ AmrLevelSetup prepare_amr_level_context(
     s_cur.resize(ne);
     for (size_t i = 0; i < ne; ++i) s_cur[i] = std::sqrt(std::max(0.0, s_bg[i] * s_het[i]));
     setup.s_ref_lvl = compute_amr_sref(cur_e.earth, s_cur, stations);
+  } else {
+    // Mode 3: Resistive-masked sensitivity compensation.
+    // Preserves uniform-background sensitivity in conductive/neutral zones
+    // (rock-solid conductor lower boundaries, zero skin-effect shadow collapse)
+    // while smoothly adopting heterogeneous sensitivity reduction in resistive
+    // zones (m > res_ref) so resistive bodies recover full absolute resistivity.
+    // Mass damping (mw_tri) always uses s_bg so illuminated resistors are never
+    // pulled back toward the prior.
+    double s_ref_bg = 1.0, s_ref_het = 1.0;
+    const Vector s_bg = probe_model_sensitivity(*sess, cur_mesh, cur_e, data.size(), stations,
+                                                Vector(ne, st.bg_log10), n_sens_probes, s_ref_bg, error);
+    const Vector s_het = probe_model_sensitivity(*sess, cur_mesh, cur_e, data.size(), stations,
+                                                 m_cur, n_sens_probes, s_ref_het, error);
+    s_cur.resize(ne);
+    const double inv_bg = 1.0 / std::max(1.0e-30, s_ref_bg);
+    const double inv_het = 1.0 / std::max(1.0e-30, s_ref_het);
+    const double res_gamma = parse_env_double("PSMT2D_AMR_RES_GAMMA", 2.5, 0.0, 8.0);
+    for (size_t i = 0; i < ne; ++i) {
+      const double sb = s_bg[i] * inv_bg;
+      const double sh = s_het[i] * inv_het;
+      const double dm_pos = std::max(0.0, m_cur[i] - res_ref);
+      if (dm_pos > 0.0 && sh < sb && sb > 1.0e-30) {
+        const double alpha_r = (dm_pos * dm_pos) / (dm_pos * dm_pos + 0.0625);
+        s_cur[i] = sb * std::pow(std::max(1.0e-6, sh / sb), alpha_r * res_gamma);
+      } else {
+        s_cur[i] = sb;
+      }
+    }
+    setup.s_ref_lvl = compute_amr_sref(cur_e.earth, s_cur, stations);
+    s_mass = s_bg;
+    s_ref_mass = s_ref_bg;
   }
   std::fprintf(stderr, "amr_l%d_sens mode %d%s rho_bg %.1f s_ref %.3e t %.1fs\n",
                lvl, (lvl == 0 ? 0 : het_sens_mode), (skip_fine_reprobe ? "(reused)" : ""),
@@ -1823,7 +1901,9 @@ AmrLevelSetup prepare_amr_level_context(
       ps_dom_ptr, true, PSCurvatureScale::SurveyLength);
   double hmax_lvl = 1.0;
   build_v4_level_hessian(*setup.ps_lvl, cur_e.earth, stations, s_cur, setup.s_ref_lvl,
-                         h2_scale, h2_tau, setup.w_tri, setup.sy_tri, setup.H_base, hmax_lvl);
+                         h2_scale, h2_tau, setup.w_tri, setup.sy_tri, setup.H_base, hmax_lvl,
+                         s_mass.empty() ? nullptr : &s_mass, s_ref_mass,
+                         (lvl >= 1) ? &m_cur : nullptr, res_ref);
 
   if (!level_stack.empty()) {
     const LevelCtx& prev_ctx = level_stack.back();
@@ -2481,16 +2561,16 @@ int invert_amr_mgopt(const Control& control, const std::string& lib_path, Invert
       (std::isfinite(control.rms_target) && control.rms_target > 0.0) ? control.rms_target : 1.0;
   const double lambda_min = control.lambda_min_explicit ? control.lambda_min : 1.0e-5;
   const int max_outer = control.max_iter_explicit ? control.max_iter : 35;
-  const double h2_scale = parse_env_double("PSMT2D_AMR_H2", 3.0e-4, 0.0, 1.0e-1);
+  const double h2_scale = parse_env_double("PSMT2D_AMR_H2", 0.0, 0.0, 1.0e-1);
   const double h2_tau = parse_env_double("PSMT2D_AMR_H2_TAU", 50.0, 0.0, 1000.0);
   const size_t max_earth_verts = std::max<size_t>(6500, 200 * stations.size());
   const int env_res_cap = parse_env_int("PSMT2D_AMR_RES_CAP", 0, 0, 12000);
   const size_t model_res_vert_cap = (env_res_cap > 0)
       ? std::min(max_earth_verts, std::max<size_t>(static_cast<size_t>(env_res_cap), 100 * stations.size()))
-      : std::min(max_earth_verts, std::max<size_t>(2200, 75 * stations.size()));
+      : std::min(max_earth_verts, std::max<size_t>(3200, 95 * stations.size()));
   const double dm_thresh = parse_env_double("PSMT2D_AMR_DM_THRESH", 0.30, 0.05, 2.0);
   const int vcycle_depth = parse_env_int("PSMT2D_AMR_VCYCLE_DEPTH", 0, 0, 16);
-  const int het_sens_mode = parse_env_int("PSMT2D_AMR_HET_SENS", 1, 0, 2);
+  const int het_sens_mode = parse_env_int("PSMT2D_AMR_HET_SENS", 0, 0, 3);
   const int n_sens_probes = parse_env_int("PSMT2D_AMR_SENS_PROBES", 24, 4, 64);
 
   AmrRunState st;
@@ -2601,6 +2681,7 @@ int invert_amr_mgopt(const Control& control, const std::string& lib_path, Invert
                            st.log_rows, /*model_res_polish=*/st.in_model_res_mode, final_level_kkt);
         raw_g_fresh = false;
       }
+
 
       Vector rho_dwr_vert;
       std::vector<double> station_active_fmax;
