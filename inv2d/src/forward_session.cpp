@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 // Retained-factor HP3DataSession core lifecycle, forward/adjoint evaluation,
 // and parameterized session wrappers (RectCells, RectQ1, PSControlBasis).
@@ -39,8 +39,7 @@ int HP3DataSession::Impl::identity(std::string& error) const {
 }
 void HP3DataSession::Impl::environment(EnvGuard& env) const {
   env.set("MT2D_QUASI_STATIC","1");
-  env.set("MT2D_PARDISO_MODE","c6");
-  env.set("MT2D_PARDISO_FACTORS","2");env.set("MT2D_AIR_DTN","0");
+  env.set("MT2D_AIR_DTN","0");
 }
 int HP3DataSession::Impl::pin_library(std::string& error){
   if(pin){if(info&&jt&&jv&&close)return 0;error="HP3 library lacks retained-factor session API";return 1;}

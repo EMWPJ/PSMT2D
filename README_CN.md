@@ -6,9 +6,9 @@
 
 ## 目录与模块结构
 
-- `psmt2d_fwd/`：C++14 共享库（`libpsmt2d_fwd`），实现混合阶 $P_2/P_4$ 有限元正演、100 点复合子三角形数值积分、TE（全内点）与 TM（仅地下内点）解耦复对称稀疏求解、离散伴随（$J^\top v$）及频率筛选切线性算子（$J v$）。稠密单元矩阵运算使用 Eigen，稀疏线性求解采用可插拔 `ISparseSolverBackend` 后端（原生 `arm64`/Linux 默认 SuiteSparse UMFPACK，可选 MUMPS 或 Intel oneMKL PARDISO，内置 Eigen `SparseLU` 兜底）。
+- `psmt2d_fwd/`：C++14 共享库（`libpsmt2d_fwd`），实现混合阶 $P_2/P_4$ 有限元正演、100 点复合子三角形数值积分、TE（全内点）与 TM（仅地下内点）解耦复对称稀疏求解、离散伴随（$J^\top v$）及频率筛选切线性算子（$J v$）。稠密单元矩阵运算使用 Eigen，稀疏线性求解采用可插拔 `ISparseSolverBackend` 纯开源后端（默认 SuiteSparse UMFPACK，可选 MUMPS，内置 Eigen `SparseLU` 兜底）。
   - `include/psmt2d/psmt2d_c_api.h`：公共 `mt2d_*` C ABI 接口（会话生命周期、内存直传电导率、正演、伴随与 JVP）。
-  - `include/psmt2d/sparse_solver.hpp` 与 `src/sparse_solver_*.cpp`：可插拔稀疏直接求解后端（UMFPACK、MUMPS、MKL PARDISO、Eigen `SparseLU`）。
+  - `include/psmt2d/sparse_solver.hpp` 与 `src/sparse_solver_*.cpp`：可插拔稀疏直接求解后端（SuiteSparse UMFPACK、MUMPS、Eigen `SparseLU`）。
   - `include/psmt2d/fem_basis.hpp`：$P_2/P_4$ 参考单元形函数、一维层状半空间边界场与 Eigen GEMM 封装。
   - `include/psmt2d/solver_session.hpp`：`SolverSession` 会话状态与积分点正演场缓存结构。
   - `src/mesh_and_material.cpp`：内存直传与 SIGQ2/SACC2 物性加载、混合阶 $P_2/P_4$ 自由度编号、主从边约束、CSR 稀疏图与单元矩阵预计算。
@@ -26,14 +26,13 @@
 
 ## 环境依赖与平台支持
 
-- **操作系统与 CPU 架构**：POSIX Linux、macOS（原生 `arm64` Apple Silicon 或 `x86_64`）或 Windows WSL2（不支持原生 Windows MSVC，CMake 会显式拒绝）。在 Apple Silicon macOS 上，采用 SuiteSparse UMFPACK 或 MUMPS 的原生 `arm64` 构建无需 Rosetta 2；`x86_64` 构建配合 Intel oneMKL PARDISO 仍支持 Intel Linux/macOS 及 Rosetta 2 环境。
+- **操作系统与 CPU 架构**：POSIX Linux、macOS（原生 `arm64` Apple Silicon 或 `x86_64`）或 Windows WSL2（不支持原生 Windows MSVC，CMake 会显式拒绝）。在 Apple Silicon macOS 上，采用 SuiteSparse UMFPACK 或 MUMPS 的原生 `arm64` 构建无需 Rosetta 2。
 - **内存要求**：$\le 20$ 频点需 $\ge 4\,\mathrm{GiB}$ 内存（M1/M4/M5 峰值 RSS $1.4\text{--}3.1\,\mathrm{GiB}$）；$\ge 25$ 频点宽频剖面建议 $\ge 8\,\mathrm{GiB}$（COPROD2/M2 在 8–12 线程下峰值 RSS $3.6\text{--}6.3\,\mathrm{GiB}$）。
 - **C++14 编译器**：GCC >= 7、Clang >= 10 或 AppleClang。
 - **CMake**：>= 3.20。
 - **Eigen**：仅头文件 >= 3.4（工作站验证 **Eigen 5.0.1**，Linux CI 验证 **3.4.0**，MPL-2.0）。
-- **稀疏直接线性求解后端**（通过 `ISparseSolverBackend` 统一抽象；CMake 在 macOS 上自动校验目标架构并防范双份 `libomp.dylib` 冲突）：
-  - **SuiteSparse UMFPACK**（`libumfpack`，原生 `arm64` 及无 MKL 的 Linux 环境下默认开源后端；开启 `UMFPACK_STRATEGY_SYMMETRIC` 后在 Apple Silicon 上速度最快）。
-  - **Intel oneAPI MKL PARDISO**（`libmkl_rt`，`x86_64` 平台可选，复对称 `mtype = 6`）。
+- **稀疏直接线性求解后端**（100% 开源，通过 `ISparseSolverBackend` 统一抽象；CMake 在 macOS 上自动校验目标架构并防范双份 `libomp.dylib` 冲突）：
+  - **SuiteSparse UMFPACK**（`libumfpack`，Linux 与 macOS 环境下默认开源后端，开启 `UMFPACK_STRATEGY_SYMMETRIC`）。
   - **MUMPS**（`libzmumps_seq`，可选复对称 `SYM = 2` 配合 METIS 排序，峰值 RSS 最低）。
   - **Eigen `SparseLU`**：始终可用的纯头文件兜底后端，无需任何外部求解库。
 - **Python 3**：
@@ -45,7 +44,7 @@
 
 ## 编译方式
 
-原生 `arm64` macOS（Apple Silicon，零参数自动探测会在已安装 SuiteSparse 时默认选择 UMFPACK，例如 `brew install suite-sparse eigen`）：
+原生 Linux 或 macOS（零参数自动探测会在已安装 SuiteSparse 时默认选择 UMFPACK，例如 Ubuntu/Debian 下 `apt install libsuitesparse-dev libeigen3-dev`，macOS 下 `brew install suite-sparse eigen`）：
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -53,7 +52,7 @@ cmake --build build -j8
 ctest --test-dir build --output-on-failure
 ```
 
-原生 `arm64` macOS 或 Linux 配合 MUMPS（`SYM = 2` 低内存后端）：
+可选 MUMPS（`SYM = 2` 低内存后端）：
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -62,18 +61,9 @@ cmake --build build -j8
 ctest --test-dir build --output-on-failure
 ```
 
-Linux `x86_64` 或 macOS `x86_64` 配合 Intel oneMKL PARDISO：
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMKL_ROOT=/path/to/mkl
-# 在 Apple Silicon 上通过 Rosetta 2 编译 x86_64 时，附加：-DCMAKE_OSX_ARCHITECTURES=x86_64
-cmake --build build -j8
-ctest --test-dir build --output-on-failure
-```
-
 ## 运行基准算例
 
-通过 `examples/run_case.sh` 默认在严格单核串行模式（`OMP_NUM_THREADS=1`、`MKL_NUM_THREADS=1`、`MKL_THREADING_LAYER=SEQUENTIAL`、`PSMT2D_FREQ_THREADS=1`）下执行以保证基准计时可比性。如需开启跨频点多线程并行（覆盖正演 `phase=23`、伴随回代 `phase=33` 与切线性 JVP 回代 `phase=33`），可传入 `--threads N`（或 `--threads auto`，或设置环境变量 `PSMT2D_FREQ_THREADS=N`）：
+通过 `examples/run_case.sh` 默认在严格单核串行模式（`OMP_NUM_THREADS=1`、`OPENBLAS_NUM_THREADS=1`、`PSMT2D_FREQ_THREADS=1`）下执行以保证基准计时可比性。如需开启跨频点多线程并行（覆盖正演 `phase=23`、伴随回代 `phase=33` 与切线性 JVP 回代 `phase=33`），可传入 `--threads N`（或 `--threads auto`，或设置环境变量 `PSMT2D_FREQ_THREADS=N`）：
 
 ```bash
 # 严格单核串行基准运行
@@ -179,7 +169,7 @@ python3 scripts/check_run.py m1_commemi2d1 --plot examples/m1_commemi2d1/out/sec
 ```bash
 # Linux 下使用 libpsmt2d_fwd.so，macOS 下使用 libpsmt2d_fwd.dylib
 INV2D_MT2D_LIB=/path/to/build/psmt2d_fwd/libpsmt2d_fwd.so \
-OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MKL_THREADING_LAYER=SEQUENTIAL \
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
 PSMT2D_FREQ_THREADS=8 \
 /path/to/build/inv2d/inv2d run.ctl
 ```
@@ -236,7 +226,7 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 ## 已验证的构建与基准环境
 
 - **工作站**：Apple M5 Pro（18 核 ARM64 CPU，48 GB 内存），macOS 27.0.1
-- **PSMT2D 二进制**：原生 `arm64` Mach-O 可执行文件（AppleClang 21.0.0、CMake 4.0.2、**Eigen 5.0.1**、**SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` 并内置 Eigen `SparseLU` 兜底，无需 Rosetta 2 转译；仍兼容可选 MUMPS 与 Intel oneMKL PARDISO 后端）
+- **PSMT2D 二进制**：原生 `arm64` Mach-O 可执行文件（AppleClang 21.0.0、CMake 4.0.2、**Eigen 5.0.1**、**SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC`，可选 MUMPS 并内置 Eigen `SparseLU` 兜底，无需 Rosetta 2 转译）
 - **SimPEG 基线与后处理**：原生 `arm64` Python 3.13.12、NumPy 2.4.6、SciPy 1.17.1、Matplotlib 3.10.8、`discretize` 0.12.0、SimPEG 0.25.2、`pymatsolver` 0.4.0（`RobustMumps`）
 
 完整校验和、验收容差与算例来源说明见 [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md)。
@@ -244,5 +234,5 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 ## C ABI、并发边界与许可协议
 
 - **C ABI**：`psmt2d_fwd` 导出 14 个 `mt2d_*` 符号（`psmt2d_fwd/include/psmt2d/psmt2d_c_api.h`），具备顶层异常转状态码保护（含跨频点并行工作线程的 `std::exception_ptr` 捕获与主线程重抛），作用于单进程常驻求解器上下文（`inv2d` 在 Linux/macOS 上经 POSIX `dlopen` 加载；单进程内不支持多反演实例并发重入，多进程并发运行时需分别指定独立 `MT2D_OUT_DIR`）。
-- **许可协议**：版权归王培杰等（2026）所有，采用 GNU 宽通用公共许可证第 3 版或更高版本（`LGPL-3.0-or-later`，见 `LICENSE` 与 `COPYING`），并附带正式的 **GPL-3.0 第 7 条 Intel oneAPI MKL 链接例外**（`LICENSE_MKL_EXCEPTION` 与 `psmt2d_fwd/LICENSE_MKL_EXCEPTION`），明确允许将本软件与闭源免费分发的 Intel oneAPI MKL（`libmkl_rt`）运行库链接及再分发。
+- **许可协议**：版权归王培杰等（2026）所有，采用 GNU 宽通用公共许可证第 3 版或更高版本（`LGPL-3.0-or-later`，见 `LICENSE` 与 `COPYING`）。
 - **联系方式**：严良俊（`yljemlab@163.com`，通讯作者）与王培杰（`wangpj@yangtzeu.edu.cn`，软件维护），油气资源教育部重点实验室（长江大学），武汉 430100。

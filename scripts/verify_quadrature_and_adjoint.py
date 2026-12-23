@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Peijie Wang et al.
-# SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-# See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# See LICENSE and COPYING for full terms.
 """Verify three core numerical properties referenced in Section 5.1 & ESM Table S1:
   1. 4-subtriangle 100-point composite quadrature vs. 6-micro-triangle-aligned 216-point
      Duffy--Gauss--Legendre quadrature for P4 TE/TM element matrices across the top-K
@@ -314,7 +314,7 @@ def verify_c_abi_adjoint(build_dir: pathlib.Path, work_dir: pathlib.Path | None)
     lib.mt2d_solver_available.argtypes = [ctypes.c_char_p]
     lib.mt2d_solver_available.restype = ctypes.c_int
     ver = lib.mt2d_hp3_adjoint_version()
-    avail = [s.decode() for s in (b"umfpack", b"mumps", b"pardiso", b"eigen") if lib.mt2d_solver_available(s) == 1]
+    avail = [s.decode() for s in (b"umfpack", b"mumps", b"eigen") if lib.mt2d_solver_available(s) == 1]
     assert ver == 2 and len(avail) >= 1, f"Unexpected C ABI state: version={ver}, solvers={avail}"
     print(f"[C ABI] {lib_path.name}: adjoint_version={ver}, solvers_available={avail}")
 

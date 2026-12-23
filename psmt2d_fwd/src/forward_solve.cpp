@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
-// Forward TE/TM system assembly, PARDISO factorization/back-substitution,
+// Forward TE/TM system assembly, sparse direct factorization/back-substitution,
 // and surface station apparent resistivity / phase extraction.
 // Supports strict serial execution (freq_threads == 1) as well as lock-free
 // frequency-level multithreading (freq_threads > 1) via independent per-frequency
-// PARDISO slots and MKL_Set_Num_Threads_Local(1).
+// solver slots.
 
 #include "psmt2d/solver_session.hpp"
 
@@ -22,8 +22,7 @@ namespace psmt2d {
 namespace {
 
 // Single shared persistent worker team for psmt2d_fwd.
-// Eliminates per-call OS thread creation/join churn while ensuring each worker
-// runs MKL sequentially (MKL_Set_Num_Threads_Local(1)).
+// Eliminates per-call OS thread creation/join churn across frequency-parallel solves.
 class PersistentThreadPool {
  public:
   PersistentThreadPool() = default;
@@ -324,8 +323,8 @@ int SolverSession::run_freqs(const char* config_path, const double* freqs, int n
 
   const char* env_solver = std::getenv("MT2D_SOLVER");
   const std::string want_solver = (env_solver && env_solver[0]) ? std::string(env_solver) : solver_name;
-  p_te.ensure_backend(want_solver, opt_iparm1, opt_iparm7, opt_iparm20);
-  p_tm.ensure_backend(want_solver, opt_iparm1, opt_iparm7, opt_iparm20);
+  p_te.ensure_backend(want_solver);
+  p_tm.ensure_backend(want_solver);
   const int max_workers = std::max(1, freq_threads);
   p_te.configure_slots(nfreq, keep_factors, max_workers);
   p_tm.configure_slots(nfreq, keep_factors, max_workers);
@@ -538,7 +537,7 @@ bool SolverSession::write_station_outputs(const std::string& dir, double freq, d
   FILE* fe = std::fopen((dir + "/2dmt_solver_execution.json").c_str(), "wb");
   if (!fe) return false;
   std::fprintf(fe,
-      "{\"schema\":1,\"frequency\":%.17g,\"solver\":\"%s\",\"solver_executed\":true,\"pardiso_executed\":true,\"mtype\":6,\"factors\":%d,\"freq_threads\":%d,\"error\":0}\n",
+      "{\"schema\":1,\"frequency\":%.17g,\"solver\":\"%s\",\"solver_executed\":true,\"mtype\":6,\"factors\":%d,\"freq_threads\":%d,\"error\":0}\n",
       freq, p_te.backend_name(), p_te.total_factors() + p_tm.total_factors(), freq_threads);
   std::fclose(fe);
   return true;

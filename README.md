@@ -6,9 +6,9 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
 
 ## Repository Layout
 
-- `psmt2d_fwd/`: C++14 shared library (`libpsmt2d_fwd`) implementing mixed-order $P_2/P_4$ FEM forward modeling with 100-point composite sub-triangle quadrature, decoupled TE and earth-only TM complex-symmetric sparse systems, discrete adjoint ($J^\top v$), and frequency-selected tangent ($J v$) operators. Dense element contractions use Eigen; sparse linear solves use pluggable `ISparseSolverBackend` backends (SuiteSparse UMFPACK default on native `arm64`/Linux, optional MUMPS or Intel oneMKL PARDISO, built-in Eigen `SparseLU` fallback).
+- `psmt2d_fwd/`: C++14 shared library (`libpsmt2d_fwd`) implementing mixed-order $P_2/P_4$ FEM forward modeling with 100-point composite sub-triangle quadrature, decoupled TE and earth-only TM complex-symmetric sparse systems, discrete adjoint ($J^\top v$), and frequency-selected tangent ($J v$) operators. Dense element contractions use Eigen; sparse linear solves use pluggable `ISparseSolverBackend` open-source backends (SuiteSparse UMFPACK default, optional MUMPS, built-in Eigen `SparseLU` fallback).
   - `include/psmt2d/psmt2d_c_api.h`: Public `mt2d_*` C ABI for session lifecycle, in-memory conductivity transfer, forward evaluation, adjoint, and JVP.
-  - `include/psmt2d/sparse_solver.hpp` & `src/sparse_solver_*.cpp`: Pluggable direct solver backends (UMFPACK, MUMPS, MKL PARDISO, Eigen `SparseLU`).
+  - `include/psmt2d/sparse_solver.hpp` & `src/sparse_solver_*.cpp`: Pluggable direct solver backends (SuiteSparse UMFPACK, MUMPS, Eigen `SparseLU`).
   - `include/psmt2d/fem_basis.hpp`: $P_2/P_4$ reference shape functions, 1D layered half-space boundary conditions, and Eigen GEMM wrappers.
   - `include/psmt2d/solver_session.hpp`: `SolverSession` state and quadrature-cache structures.
   - `src/mesh_and_material.cpp`: In-memory & SIGQ2/SACC2 material loading, mixed $P_2/P_4$ DOF numbering, master-slave edge constraints, CSR assembly patterns, and element matrices.
@@ -26,14 +26,13 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
 
 ## Dependencies & Platform Support
 
-- **Operating System & CPU**: POSIX Linux, macOS (`arm64` Apple Silicon or `x86_64`), or Windows WSL2 (native Windows MSVC is unsupported and rejected by CMake). On Apple Silicon macOS, native `arm64` builds using SuiteSparse UMFPACK or MUMPS run without Rosetta 2; `x86_64` builds with Intel oneMKL PARDISO remain supported on Intel Linux/macOS and under Rosetta 2.
+- **Operating System & CPU**: POSIX Linux, macOS (`arm64` Apple Silicon or `x86_64`), or Windows WSL2 (native Windows MSVC is unsupported and rejected by CMake). On Apple Silicon macOS, native `arm64` builds using SuiteSparse UMFPACK or MUMPS run without Rosetta 2.
 - **Memory**: $\ge 4\,\mathrm{GiB}$ RAM for $\le 20$ frequencies ($1.4\text{--}3.1\,\mathrm{GiB}$ peak RSS on M1/M4/M5); $\ge 8\,\mathrm{GiB}$ recommended for broadband $\ge 25$-frequency profiles ($3.6\text{--}6.3\,\mathrm{GiB}$ peak RSS at 8–12 threads on COPROD2/M2).
 - **C++14 compiler**: GCC >= 7, Clang >= 10, or AppleClang.
 - **CMake**: >= 3.20.
 - **Eigen**: Header-only Eigen >= 3.4 (tested with **Eigen 5.0.1** on workstation and **3.4.0** in Linux CI, MPL-2.0).
-- **Sparse Direct Linear Solver Backends** (pluggable via `ISparseSolverBackend`; CMake validates target architecture on macOS and guards against dual `libomp.dylib` conflicts):
-  - **SuiteSparse UMFPACK** (`libumfpack`, default open-source backend on native `arm64` / Linux without MKL; fastest on Apple Silicon with `UMFPACK_STRATEGY_SYMMETRIC`).
-  - **Intel oneAPI MKL PARDISO** (`libmkl_rt`, optional on `x86_64`; complex-symmetric `mtype = 6`).
+- **Sparse Direct Linear Solver Backends** (100% open-source, pluggable via `ISparseSolverBackend`; CMake validates target architecture on macOS and guards against dual `libomp.dylib` conflicts):
+  - **SuiteSparse UMFPACK** (`libumfpack`, default open-source backend on Linux and macOS with `UMFPACK_STRATEGY_SYMMETRIC`).
   - **MUMPS** (`libzmumps_seq`, optional complex-symmetric `SYM = 2` with METIS; lowest Peak RSS profile).
   - **Eigen `SparseLU`**: Always-available header-only fallback requiring zero external solver libraries.
 - **Python 3**:
@@ -45,7 +44,7 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
 
 ## Building
 
-Native `arm64` macOS (Apple Silicon, zero-flag auto-detection selects SuiteSparse UMFPACK when installed, e.g., `brew install suite-sparse eigen`):
+Native Linux or macOS (zero-flag auto-detection selects SuiteSparse UMFPACK when installed, e.g., `apt install libsuitesparse-dev libeigen3-dev` on Ubuntu/Debian or `brew install suite-sparse eigen` on macOS):
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -53,7 +52,7 @@ cmake --build build -j8
 ctest --test-dir build --output-on-failure
 ```
 
-Native `arm64` macOS or Linux with MUMPS (`SYM = 2` low-memory backend):
+Optional MUMPS (`SYM = 2` low-memory backend):
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -62,18 +61,9 @@ cmake --build build -j8
 ctest --test-dir build --output-on-failure
 ```
 
-Linux `x86_64` or macOS `x86_64` with Intel oneMKL PARDISO:
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMKL_ROOT=/path/to/mkl
-# On Apple Silicon targeting x86_64 under Rosetta 2, add: -DCMAKE_OSX_ARCHITECTURES=x86_64
-cmake --build build -j8
-ctest --test-dir build --output-on-failure
-```
-
 ## Running the Benchmarks
 
-Each case defaults to strict single-core serial mode (`OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `MKL_THREADING_LAYER=SEQUENTIAL`, `PSMT2D_FREQ_THREADS=1`) via `examples/run_case.sh` for reproducible benchmark parity. To enable frequency-level multithreading across forward solves (`phase=23`), adjoint back-solves (`phase=33`), and tangent JVP back-solves (`phase=33`), pass `--threads N` (or `--threads auto`, or set `PSMT2D_FREQ_THREADS=N`):
+Each case defaults to strict single-core serial mode (`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `PSMT2D_FREQ_THREADS=1`) via `examples/run_case.sh` for reproducible benchmark parity. To enable frequency-level multithreading across forward solves (`phase=23`), adjoint back-solves (`phase=33`), and tangent JVP back-solves (`phase=33`), pass `--threads N` (or `--threads auto`, or set `PSMT2D_FREQ_THREADS=N`):
 
 ```bash
 # Strict single-core serial benchmark
@@ -179,7 +169,7 @@ Then execute (note `inv2d` automatically locates `libpsmt2d_fwd` relative to the
 ```bash
 # Use libpsmt2d_fwd.so on Linux or libpsmt2d_fwd.dylib on macOS
 INV2D_MT2D_LIB=/path/to/build/psmt2d_fwd/libpsmt2d_fwd.so \
-OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MKL_THREADING_LAYER=SEQUENTIAL \
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
 PSMT2D_FREQ_THREADS=8 \
 /path/to/build/inv2d/inv2d run.ctl
 ```
@@ -236,7 +226,7 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 ## Verified Build & Benchmark Environment
 
 - **Workstation**: Apple M5 Pro (18-core ARM64 CPU, 48 GB RAM), macOS 27.0.1
-- **PSMT2D binary**: Native `arm64` Mach-O executable (AppleClang 21.0.0, CMake 4.0.2, **Eigen 5.0.1**, **SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` with built-in Eigen `SparseLU` fallback; zero Rosetta 2 translation required; optional MUMPS and Intel oneMKL PARDISO backends remain supported)
+- **PSMT2D binary**: Native `arm64` Mach-O executable (AppleClang 21.0.0, CMake 4.0.2, **Eigen 5.0.1**, **SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` with optional MUMPS and built-in Eigen `SparseLU` fallback; zero Rosetta 2 translation required)
 - **SimPEG baseline & post-processing**: Native `arm64` Python 3.13.12, NumPy 2.4.6, SciPy 1.17.1, Matplotlib 3.10.8, `discretize` 0.12.0, SimPEG 0.25.2, `pymatsolver` 0.4.0 (`RobustMumps`)
 
 See [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md) for full checksums, verification criteria, and benchmark provenance.
@@ -244,5 +234,5 @@ See [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md) for full checksum
 ## C ABI, Concurrency & License
 
 - **C ABI**: `psmt2d_fwd` exports 14 `mt2d_*` symbols (`psmt2d_fwd/include/psmt2d/psmt2d_c_api.h`) with exception-safe top-level status guards (including cross-thread `std::exception_ptr` capture in frequency-parallel workers) over a single persistent process-wide solver context (loaded by `inv2d` via POSIX `dlopen` on Linux/macOS; non-reentrant across concurrent inversions in one process, and separate processes should use distinct `MT2D_OUT_DIR` directories).
-- **License**: Copyright (c) 2026 Peijie Wang et al. GNU Lesser General Public License v3.0 or later (`LGPL-3.0-or-later`, see `LICENSE` and `COPYING`) with an explicit **GPL-3.0 Section 7 Intel oneAPI MKL Linking Exception** (`LICENSE_MKL_EXCEPTION` and `psmt2d_fwd/LICENSE_MKL_EXCEPTION`) permitting linking and redistribution with the closed-source Intel oneAPI MKL (`libmkl_rt`) runtime under Intel's separate runtime license.
+- **License**: Copyright (c) 2026 Peijie Wang et al. GNU Lesser General Public License v3.0 or later (`LGPL-3.0-or-later`, see `LICENSE` and `COPYING`).
 - **Contact**: Liangjun Yan (`yljemlab@163.com`; corresponding author) and Peijie Wang (`wangpj@yangtzeu.edu.cn`; software maintenance), Key Laboratory of Exploration Technologies for Oil and Gas Resources (Yangtze University), Ministry of Education, Wuhan 430100, China.

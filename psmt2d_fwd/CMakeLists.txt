@@ -7,21 +7,9 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-option(PSMT2D_ENABLE_MKL "Enable Intel MKL PARDISO backend when available" ON)
 option(PSMT2D_ENABLE_UMFPACK "Enable SuiteSparse UMFPACK backend when available" ON)
 option(PSMT2D_ENABLE_MUMPS "Enable MUMPS (ZMUMPS) backend when available" ON)
-set(PSMT2D_DEFAULT_SOLVER "" CACHE STRING "Optional default sparse solver backend (pardiso|mumps|umfpack|eigen)")
-
-if(NOT DEFINED MKL_ROOT)
-  if(DEFINED ENV{MKLROOT} AND NOT "$ENV{MKLROOT}" STREQUAL "")
-    set(_MKL_DEFAULT "$ENV{MKLROOT}")
-  elseif(DEFINED ENV{CONDA_PREFIX} AND NOT "$ENV{CONDA_PREFIX}" STREQUAL "")
-    set(_MKL_DEFAULT "$ENV{CONDA_PREFIX}")
-  else()
-    set(_MKL_DEFAULT "/opt/miniconda3")
-  endif()
-  set(MKL_ROOT "${_MKL_DEFAULT}" CACHE PATH "Prefix containing Intel MKL (mkl_rt)")
-endif()
+set(PSMT2D_DEFAULT_SOLVER "" CACHE STRING "Optional default sparse solver backend (umfpack|mumps|eigen)")
 
 set(MUMPS_ROOT "" CACHE PATH "Optional prefix containing MUMPS (zmumps_c.h and libzmumps_seq)")
 set(SUITESPARSE_ROOT "" CACHE PATH "Optional prefix containing SuiteSparse (umfpack.h and libumfpack)")
@@ -34,7 +22,6 @@ if(NOT EIGEN_INCLUDE_DIR)
   else()
     find_path(EIGEN_INCLUDE_DIR Eigen/Sparse
       HINTS /opt/homebrew/include/eigen3 /usr/local/include/eigen3 /usr/include/eigen3
-            "${MKL_ROOT}/include/eigen3" "${MKL_ROOT}/Library/include/eigen3"
             "$ENV{CONDA_PREFIX}/include/eigen3" "$ENV{CONDA_PREFIX}/Library/include/eigen3"
       REQUIRED)
   endif()
@@ -142,33 +129,12 @@ function(_psmt2d_detect_omp_runtime lib_path out_omp)
   set(${out_omp} "${_found_omp}" PARENT_SCOPE)
 endfunction()
 
-set(_PSMT2D_HAS_MKL_CAND FALSE)
 set(_PSMT2D_HAS_UMF_CAND FALSE)
 set(_PSMT2D_HAS_MUMPS_CAND FALSE)
-set(_PSMT2D_OMP_MKL "")
 set(_PSMT2D_OMP_UMF "")
 set(_PSMT2D_OMP_MUMPS "")
 
-# 1. Optional Intel MKL PARDISO backend
-if(PSMT2D_ENABLE_MKL)
-  find_library(MKL_RT_LIB NAMES mkl_rt mkl_rt.2
-    HINTS "${MKL_ROOT}/lib" "${MKL_ROOT}/lib/intel64" "${MKL_ROOT}/Library/lib"
-          /opt/intel/oneapi/mkl/latest/lib/intel64 /opt/intel/oneapi/mkl/latest/lib
-          /usr/lib/x86_64-linux-gnu /opt/miniconda3/lib /usr/local/lib)
-  if(MKL_RT_LIB)
-    _psmt2d_lib_matches_arch("${MKL_RT_LIB}" _MKL_ARCH_OK)
-    if(_MKL_ARCH_OK)
-      set(_PSMT2D_HAS_MKL_CAND TRUE)
-      _psmt2d_detect_omp_runtime("${MKL_RT_LIB}" _PSMT2D_OMP_MKL)
-    else()
-      message(STATUS "psmt2d_fwd: skipping MKL (${MKL_RT_LIB}) — incompatible with target arch ${_PSMT2D_TARGET_ARCH}")
-    endif()
-  else()
-    message(STATUS "psmt2d_fwd: Intel MKL not found; building without PARDISO backend")
-  endif()
-endif()
-
-# 2. Optional SuiteSparse UMFPACK backend
+# 1. Optional SuiteSparse UMFPACK backend
 if(PSMT2D_ENABLE_UMFPACK)
   find_path(UMFPACK_INCLUDE_DIR umfpack.h
     HINTS "${SUITESPARSE_ROOT}/include/suitesparse" "${SUITESPARSE_ROOT}/include"
@@ -190,7 +156,7 @@ if(PSMT2D_ENABLE_UMFPACK)
   endif()
 endif()
 
-# 3. Optional MUMPS (ZMUMPS) backend
+# 2. Optional MUMPS (ZMUMPS) backend
 if(PSMT2D_ENABLE_MUMPS)
   find_path(MUMPS_INCLUDE_DIR zmumps_c.h
     HINTS "${MUMPS_ROOT}/include"
@@ -223,15 +189,6 @@ if(APPLE AND _PSMT2D_HAS_UMF_CAND AND _PSMT2D_HAS_MUMPS_CAND)
       set(_PSMT2D_HAS_MUMPS_CAND FALSE)
     endif()
   endif()
-endif()
-
-if(_PSMT2D_HAS_MKL_CAND)
-  get_filename_component(_MKL_LIB_DIR "${MKL_RT_LIB}" DIRECTORY)
-  list(APPEND _PSMT2D_EXTRA_LIBS "${MKL_RT_LIB}")
-  list(APPEND _PSMT2D_EXTRA_DEFS PSMT2D_HAS_PARDISO)
-  list(APPEND _PSMT2D_RPATHS "${_MKL_LIB_DIR}")
-  list(APPEND _PSMT2D_ENABLED_BACKENDS "pardiso")
-  message(STATUS "psmt2d_fwd: enabled PARDISO backend (${MKL_RT_LIB})")
 endif()
 
 if(_PSMT2D_HAS_UMF_CAND)

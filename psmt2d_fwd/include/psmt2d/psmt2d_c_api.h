@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Peijie Wang et al.
- * SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
- * See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * See LICENSE and COPYING for full terms.
  */
 
 #ifndef PSMT2D_C_API_H
@@ -18,19 +18,19 @@ extern "C" {
 /* Returns the supported adjoint/tangent ABI version (2). */
 int mt2d_hp3_adjoint_version(void);
 
-/* Returns 1 if the requested sparse solver backend (e.g., "pardiso") is available. */
+/* Returns 1 if the requested sparse solver backend (e.g., "umfpack") is available. */
 int mt2d_solver_available(const char* name);
 
 /* Optional per-frequency TE/TM active mask (length nfreq); pass NULL to solve both modes. */
 void mt2d_set_mode_mask(const int* te, const int* tm, int nfreq);
 
-/* Retain per-frequency PARDISO factors across adjoint/tangent calls when on != 0. */
+/* Retain per-frequency sparse solver factors across adjoint/tangent calls when on != 0. */
 void mt2d_set_keep_factors(int on);
 
 /* Set frequency-level worker thread count (1 = strict serial; >1 = parallel over frequencies). */
 void mt2d_set_freq_threads(int nthreads);
 
-/* Release all retained PARDISO symbolic/numeric factors and cached session fields. */
+/* Release all retained symbolic/numeric factors and cached session fields. */
 void mt2d_session_close(void);
 
 /*

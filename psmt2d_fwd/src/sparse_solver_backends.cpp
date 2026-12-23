@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 // Pluggable complex-symmetric sparse direct solver backends:
-//   - Intel MKL PARDISO (optional, mtype = 6 complex symmetric LDL^T)
+//   - SuiteSparse UMFPACK (default, complex LU with shared symbolic analysis)
 //   - MUMPS ZMUMPS (optional, SYM = 2 complex symmetric LDL^T with METIS)
-//   - SuiteSparse UMFPACK (optional, complex LU with shared symbolic analysis)
 //   - Eigen::SparseLU (always available header-only fallback)
 
 #include "psmt2d/sparse_solver.hpp"
@@ -21,10 +20,6 @@
 
 #include <Eigen/Sparse>
 #include <Eigen/SparseLU>
-
-#ifdef PSMT2D_HAS_PARDISO
-#include "psmt2d/pardiso_handle.hpp"
-#endif
 
 #ifdef PSMT2D_HAS_UMFPACK
 #include <umfpack.h>
@@ -44,130 +39,7 @@ double clock_now_s() {
 }
 
 // ============================================================================
-// 1. Intel MKL PARDISO backend (complex symmetric, mtype = 6)
-// ============================================================================
-#ifdef PSMT2D_HAS_PARDISO
-class PardisoBackend final : public ISparseSolverBackend {
- public:
-  PardisoBackend(int iparm1, int iparm7, int iparm20)
-      : opt_iparm1_(iparm1), opt_iparm7_(iparm7), opt_iparm20_(iparm20) {}
-
-  ~PardisoBackend() override { release(); }
-
-  const char* name() const override { return "pardiso"; }
-  bool supports_concurrent_slots() const override { return true; }
-
-  void set_pattern(int n, const std::vector<int>& row_ptr0,
-                   const std::vector<int>& col_idx0) override {
-    release();
-    n_ = n;
-    nnz_u_ = static_cast<int>(col_idx0.size());
-    ia_.resize(row_ptr0.size());
-    for (size_t i = 0; i < row_ptr0.size(); ++i) ia_[i] = row_ptr0[i] + 1;
-    ja_.resize(col_idx0.size());
-    for (size_t i = 0; i < col_idx0.size(); ++i) ja_[i] = col_idx0[i] + 1;
-  }
-
-  void configure(int nfreq, bool keep_factors, int nworkers) override {
-    const int want_nslots = (nworkers > 1 && nfreq > 1) ? std::min(nfreq, nworkers) : 1;
-    bool layout_matches = (nslots_active_ == want_nslots) &&
-                          (static_cast<int>(slots_.size()) == want_nslots);
-    if (layout_matches) {
-      for (int s = 0; s < want_nslots; ++s) {
-        const int need_maxfct = keep_factors ? ((nfreq - 1 - s) / want_nslots + 1) : 1;
-        if (slots_[static_cast<size_t>(s)].maxfct < need_maxfct) {
-          layout_matches = false;
-          break;
-        }
-      }
-    }
-    if (layout_matches) return;
-
-    release();
-    nslots_active_ = want_nslots;
-    slots_.resize(static_cast<size_t>(want_nslots));
-    for (int s = 0; s < want_nslots; ++s) {
-      const int need_maxfct = keep_factors ? ((nfreq - 1 - s) / want_nslots + 1) : 1;
-      slots_[static_cast<size_t>(s)].maxfct = need_maxfct;
-    }
-  }
-
-  int num_slots() const override { return nslots_active_; }
-
-  int slot_idx(int f) const override {
-    return (nslots_active_ > 1) ? (f % nslots_active_) : 0;
-  }
-
-  int total_factors() const override {
-    int tot = 0;
-    for (const auto& s : slots_) tot += s.maxfct;
-    return tot;
-  }
-
-  bool any_ready() const override {
-    for (const auto& s : slots_) {
-      if (s.ready) return true;
-    }
-    return false;
-  }
-
-  int factor_and_solve(int f, bool keep_factors,
-                       const double* aval_upper,
-                       const double* rhs, double* sol,
-                       double* out_p11_s, double* out_p23_s) override {
-    const int mnum = mnum_for(f, keep_factors);
-    PardisoSlot& sl = slots_[static_cast<size_t>(slot_idx(f))];
-    double* av = const_cast<double*>(aval_upper);
-    double* b = const_cast<double*>(rhs);
-    if (!sl.ready) {
-      const double t0 = out_p11_s ? clock_now_s() : 0.0;
-      sl.init_iparm(opt_iparm1_, opt_iparm7_, opt_iparm20_);
-      if (sl.call(11, 1, n_, ia_.data(), ja_.data(), av, b, sol) != 0) return 2;
-      sl.ready = true;
-      if (out_p11_s) *out_p11_s += (clock_now_s() - t0);
-    }
-    const double t1 = out_p23_s ? clock_now_s() : 0.0;
-    if (sl.call(23, mnum, n_, ia_.data(), ja_.data(), av, b, sol) != 0) return 3;
-    if (out_p23_s) *out_p23_s += (clock_now_s() - t1);
-    return 0;
-  }
-
-  int solve_back(int f, const double* aval_upper,
-                 const double* rhs, double* sol) override {
-    const int mnum = mnum_for(f, true);
-    PardisoSlot& sl = slots_[static_cast<size_t>(slot_idx(f))];
-    if (!sl.ready) return 1;
-    return sl.call(33, mnum, n_, ia_.data(), ja_.data(),
-                   const_cast<double*>(aval_upper),
-                   const_cast<double*>(rhs), sol);
-  }
-
-  void release() override {
-    for (auto& s : slots_) s.release(n_, ia_.data(), ja_.data());
-    slots_.clear();
-    nslots_active_ = 0;
-  }
-
- private:
-  int mnum_for(int f, bool keep_factors) const {
-    if (!keep_factors) return 1;
-    return (nslots_active_ > 1) ? ((f / nslots_active_) + 1) : (f + 1);
-  }
-
-  int opt_iparm1_ = 2;
-  int opt_iparm7_ = 0;
-  int opt_iparm20_ = 1;
-  int n_ = 0;
-  int nnz_u_ = 0;
-  std::vector<int> ia_;
-  std::vector<int> ja_;
-  std::vector<PardisoSlot> slots_;
-  int nslots_active_ = 0;
-};
-#endif  // PSMT2D_HAS_PARDISO
-
-// ============================================================================
-// 2. SuiteSparse UMFPACK backend (native cross-platform complex LU, thread-safe)
+// 1. SuiteSparse UMFPACK backend (native cross-platform complex LU, thread-safe)
 // ============================================================================
 #ifdef PSMT2D_HAS_UMFPACK
 class UmfpackBackend final : public ISparseSolverBackend {
@@ -680,8 +552,6 @@ class EigenLuBackend final : public ISparseSolverBackend {
 const char* default_sparse_solver_name() {
 #if defined(PSMT2D_DEFAULT_SOLVER_NAME)
   return PSMT2D_DEFAULT_SOLVER_NAME;
-#elif defined(PSMT2D_HAS_PARDISO)
-  return "pardiso";
 #elif defined(PSMT2D_HAS_UMFPACK)
   return "umfpack";
 #elif defined(PSMT2D_HAS_MUMPS)
@@ -694,42 +564,30 @@ const char* default_sparse_solver_name() {
 bool sparse_solver_backend_available(const char* name) {
   if (!name || !name[0]) return false;
   if (std::strcmp(name, "auto") == 0 || std::strcmp(name, "any") == 0) return true;
-#ifdef PSMT2D_HAS_PARDISO
-  if (std::strcmp(name, "pardiso") == 0) return true;
+#ifdef PSMT2D_HAS_UMFPACK
+  if (std::strcmp(name, "umfpack") == 0) return true;
 #endif
 #ifdef PSMT2D_HAS_MUMPS
   if (std::strcmp(name, "mumps") == 0) return true;
-#endif
-#ifdef PSMT2D_HAS_UMFPACK
-  if (std::strcmp(name, "umfpack") == 0) return true;
 #endif
   if (std::strcmp(name, "eigen") == 0) return true;
   return false;
 }
 
 std::unique_ptr<ISparseSolverBackend> create_sparse_solver_backend(
-    const std::string& requested_name, int opt_iparm1, int opt_iparm7, int opt_iparm20) {
-  (void)opt_iparm1;
-  (void)opt_iparm7;
-  (void)opt_iparm20;
+    const std::string& requested_name) {
   std::string choice = requested_name;
   if (choice.empty() || choice == "auto" || choice == "any") {
     choice = default_sparse_solver_name();
   }
-#ifdef PSMT2D_HAS_PARDISO
-  if (choice == "pardiso") {
-    return std::unique_ptr<ISparseSolverBackend>(
-        new PardisoBackend(opt_iparm1, opt_iparm7, opt_iparm20));
+#ifdef PSMT2D_HAS_UMFPACK
+  if (choice == "umfpack") {
+    return std::unique_ptr<ISparseSolverBackend>(new UmfpackBackend());
   }
 #endif
 #ifdef PSMT2D_HAS_MUMPS
   if (choice == "mumps") {
     return std::unique_ptr<ISparseSolverBackend>(new MumpsBackend());
-  }
-#endif
-#ifdef PSMT2D_HAS_UMFPACK
-  if (choice == "umfpack") {
-    return std::unique_ptr<ISparseSolverBackend>(new UmfpackBackend());
   }
 #endif
   if (choice == "eigen") {
@@ -738,26 +596,21 @@ std::unique_ptr<ISparseSolverBackend> create_sparse_solver_backend(
   // Fall back to default compiled backend if an unavailable name was passed.
   const std::string fallback = default_sparse_solver_name();
   if (fallback != choice) {
-    return create_sparse_solver_backend(fallback, opt_iparm1, opt_iparm7, opt_iparm20);
+    return create_sparse_solver_backend(fallback);
   }
   return std::unique_ptr<ISparseSolverBackend>(new EigenLuBackend());
 }
 
-void sparse_solver_worker_thread_init() {
-#ifdef PSMT2D_HAS_PARDISO
-  MKL_Set_Num_Threads_Local(1);
-#endif
-}
+void sparse_solver_worker_thread_init() {}
 
-void SparseSolverBank::ensure_backend(const std::string& requested_name,
-                                      int opt_iparm1, int opt_iparm7, int opt_iparm20) {
+void SparseSolverBank::ensure_backend(const std::string& requested_name) {
   std::string target = requested_name;
   if (target.empty() || target == "auto" || target == "any") {
     target = default_sparse_solver_name();
   }
   if (backend && std::strcmp(backend->name(), target.c_str()) == 0) return;
   if (backend) backend->release();
-  backend = create_sparse_solver_backend(target, opt_iparm1, opt_iparm7, opt_iparm20);
+  backend = create_sparse_solver_backend(target);
   pattern_bound = false;
 }
 

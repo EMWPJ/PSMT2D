@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 // Mesh loading, mixed-order P2/P4 DOF numbering, CSR sparsity construction,
 // and element material matrix integration.
@@ -22,9 +22,6 @@ namespace psmt2d {
 
 SolverSession::SolverSession() {
   if (const char* p = std::getenv("PSMT2D_PROFILE")) profile_on = (p[0] == '1');
-  if (const char* s = std::getenv("PSMT2D_IPARM1")) opt_iparm1 = std::atoi(s);
-  if (const char* s = std::getenv("PSMT2D_IPARM7")) opt_iparm7 = std::atoi(s);
-  if (const char* s = std::getenv("PSMT2D_IPARM20")) opt_iparm20 = std::atoi(s);
   if (const char* s = std::getenv("PSMT2D_FREQ_THREADS")) {
     if (std::strcmp(s, "auto") == 0 || std::strcmp(s, "AUTO") == 0) {
       const unsigned hc = std::thread::hardware_concurrency();
@@ -52,10 +49,10 @@ SolverSession::~SolverSession() {
         prof_adj_back, cnt_adj_back, prof_adj_elem, prof_jvp_elem, prof_jvp_back, cnt_jvp_back,
         p_te.n, p_tm.n);
   }
-  release_pardiso();
+  release_solver();
 }
 
-void SolverSession::release_pardiso() {
+void SolverSession::release_solver() {
   p_te.release();
   p_tm.release();
   std::vector<FreqSnapshot>().swap(bank);
@@ -220,7 +217,7 @@ bool parse_and_commit_raw_mesh(SolverSession& sess,
     if (!in) return false;
   }
 
-  sess.release_pardiso();
+  sess.release_solver();
   sess.nv = f_nv;
   sess.nt = f_nt;
   sess.vy = std::move(f_vy);

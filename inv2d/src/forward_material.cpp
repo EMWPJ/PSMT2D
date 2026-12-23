@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 #include "inv2d/hp3_interval.h"
 #include "inv2d/probe_random.hpp"
@@ -103,7 +103,7 @@ bool q1_preflight(const ForwardMesh& mesh,const std::vector<double>& freqs,const
   void* lib=dlopen(r.lib_path.c_str(),RTLD_NOW|RTLD_LOCAL);if(!lib){error="cannot inspect Q1 HP3 library";return false;}
   typedef int(*Capability)();typedef int(*Available)(const char*);
   auto cap=reinterpret_cast<Capability>(dlsym(lib,"mt2d_hp3_adjoint_version"));auto available=reinterpret_cast<Available>(dlsym(lib,"mt2d_solver_available"));
-  bool has_solver=available&&(available("pardiso")||available("mumps")||available("umfpack")||available("eigen")||available("auto"));
+  bool has_solver=available&&(available("umfpack")||available("mumps")||available("eigen")||available("auto"));
   bool supported=cap&&(cap()==1||cap()==2)&&has_solver&&dlsym(lib,"mt2d_run_freqs");dlclose(lib);if(!supported){error="Q1 HP3 sparse solver capability unavailable";return false;}
   return true;
 }
@@ -137,7 +137,7 @@ bool ps_control_preflight(const ForwardMesh& mesh,const std::vector<double>&freq
   for(int v:mesh.station)if(v<0||static_cast<size_t>(v)>=mesh.y.size()||!earth[v]){error="invalid PS station support";return false;}
   void* lib=dlopen(r.lib_path.c_str(),RTLD_NOW|RTLD_LOCAL);if(!lib){error="cannot inspect PS HP3 library";return false;}
   typedef int(*Cap)();typedef int(*Available)(const char*);auto cap=reinterpret_cast<Cap>(dlsym(lib,"mt2d_hp3_adjoint_version"));auto available=reinterpret_cast<Available>(dlsym(lib,"mt2d_solver_available"));
-  bool has_solver=available&&(available("pardiso")||available("mumps")||available("umfpack")||available("eigen")||available("auto"));
+  bool has_solver=available&&(available("umfpack")||available("mumps")||available("eigen")||available("auto"));
   bool good=cap&&(cap()==1||cap()==2)&&has_solver&&dlsym(lib,"mt2d_run_freqs");dlclose(lib);if(!good){error="PS HP3 sparse solver capability unavailable";return false;}return true;
 }
 // Match the frozen HP3 station star plus two shared-edge expansion rings.

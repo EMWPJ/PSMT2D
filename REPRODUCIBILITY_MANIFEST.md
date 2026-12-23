@@ -6,7 +6,7 @@ This archive bundles, runs, and checks all six default C++ benchmark cases (`m1_
 
 ## 1. Environment & Build
 
-- **Primary engine (`PSMT2D`)**: C++14 on POSIX Linux/macOS/WSL2 (native `arm64` Apple Silicon or `x86_64`; Windows MSVC unsupported) with CMake >= 3.20, **Eigen >= 3.4** (header-only, MPL-2.0; 5.0.1 workstation / 3.4.0 Linux CI), and pluggable `ISparseSolverBackend` direct linear solvers (**SuiteSparse UMFPACK 7.12.2** default on native `arm64`/Linux with `UMFPACK_STRATEGY_SYMMETRIC`, optional **MUMPS** `SYM=2` or **Intel oneAPI MKL PARDISO** `mtype=6`, and built-in **Eigen `SparseLU`** fallback). Zero Rosetta 2 translation is required on Apple Silicon. CTest (`inv2d_unit_tests` + `inv2d_regularization_unit`) passes 2/2 (separable Huber-TV FD rel. err. `6.88e-10`, optional bounded-$H^2$ FD rel. err. `2.28e-09`, intergrid `P/P^T` `9.99e-15`).
+- **Primary engine (`PSMT2D`)**: C++14 on POSIX Linux/macOS/WSL2 (native `arm64` Apple Silicon or `x86_64`; Windows MSVC unsupported) with CMake >= 3.20, **Eigen >= 3.4** (header-only, MPL-2.0; 5.0.1 workstation / 3.4.0 Linux CI), and pluggable `ISparseSolverBackend` open-source direct linear solvers (**SuiteSparse UMFPACK 7.12.2** default with `UMFPACK_STRATEGY_SYMMETRIC`, optional **MUMPS** `SYM=2`, and built-in **Eigen `SparseLU`** fallback). Zero Rosetta 2 translation is required on Apple Silicon. CTest (`inv2d_unit_tests` + `inv2d_regularization_unit`) passes 2/2 (separable Huber-TV FD rel. err. `6.88e-10`, optional bounded-$H^2$ FD rel. err. `2.28e-09`, intergrid `P/P^T` `9.99e-15`).
 - **Python verification & post-processing (`scripts/requirements.txt`)**:
   - `scripts/check_run.py` (without `--plot`): Python 3 standard library only.
   - `scripts/check_run.py --plot`: `numpy`, `matplotlib`.
@@ -23,7 +23,7 @@ ctest --test-dir build --output-on-failure
 
 ## 2. Benchmark & Ablation Reproduction Index
 
-Each run writes outputs to `examples/<case>/out/` (including final-batch per-frequency PARDISO snapshots `work_fine/out/f*/2dmt_solver_execution.json` recording `pardiso_executed: true`, `mtype: 6`, `error: 0`). Verify and archive serial `out/` before running `--threads 8`:
+Each run writes outputs to `examples/<case>/out/` (including final-batch per-frequency solver snapshots `work_fine/out/f*/2dmt_solver_execution.json` recording `solver_executed: true`, `mtype: 6`, `error: 0`). Verify and archive serial `out/` before running `--threads 8`:
 
 ```bash
 ./examples/run_case.sh m1_commemi2d1
@@ -71,5 +71,5 @@ python3 scripts/check_run.py m1_commemi2d1
     python3 scripts/compute_coprod2_conductance.py \
       --our-mesh examples/coprod2/reference_models/ours_model.mesh
     ```
-  - **Contact & ABI/License note**: Liangjun Yan (`yljemlab@163.com`; corresponding author) and Peijie Wang (`wangpj@yangtzeu.edu.cn`; software maintenance); `psmt2d_fwd` exposes 14 `mt2d_*` C ABI symbols over a single persistent solver context (`LGPL-3.0-or-later` with GPL-3.0 Section 7 Intel oneAPI MKL Linking Exception, see `LICENSE`, `COPYING`, and `LICENSE_MKL_EXCEPTION`).
+  - **Contact & ABI/License note**: Liangjun Yan (`yljemlab@163.com`; corresponding author) and Peijie Wang (`wangpj@yangtzeu.edu.cn`; software maintenance); `psmt2d_fwd` exposes 14 `mt2d_*` C ABI symbols over a single persistent solver context (`LGPL-3.0-or-later`, see `LICENSE` and `COPYING`).
   - Reproduces all Williston Basin/TOBE ($0.5\text{--}3.0\,\mathrm{km}$, $\Delta y=1\,\mathrm{km}$, $\Delta z=50\,\mathrm{m}$) and NACP ($[8,30]$, $[5,35]$, $[8,40]\,\mathrm{km}$, $\Delta y=1\,\mathrm{km}$, $\Delta z=250\,\mathrm{m}$, 111 columns spanning $y\in[130,240]\,\mathrm{km}$ inclusive) conductances reported in Section 5.4 and ESM Table S10 for the archived `PSMT2D` model (see `examples/coprod2/reference_models/coprod2_conductance_results.json`).

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Peijie Wang et al.
-# SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-# See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# See LICENSE and COPYING for full terms.
 """Generate and optionally run the 9 non-ideal robustness tests (R1a-R1d, R2a-R2b, R3a-R3b, R4)
 documented in Section 5.3 and ESM Tables S6-S7 of the PSMT2D manuscript.
 
@@ -246,9 +246,7 @@ def main() -> int:
         env.update({
             "INV2D_MT2D_LIB": str(fwd_lib),
             "OMP_NUM_THREADS": "1",
-            "MKL_NUM_THREADS": "1",
             "OPENBLAS_NUM_THREADS": "1",
-            "MKL_THREADING_LAYER": "SEQUENTIAL",
             "KMP_USE_SHM": "0",
             "PSMT2D_FREQ_THREADS": str(args.threads),
         })

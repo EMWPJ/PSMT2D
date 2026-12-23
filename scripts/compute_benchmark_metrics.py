@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Peijie Wang et al.
-# SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-# See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# See LICENSE and COPYING for full terms.
 """Deterministic common-grid post-processing comparing piecewise-linear (P1)
 triangle interpolation against native C1 Powell-Sabin quadratic spline
 evaluation for Table 2, Table 3, M5, and Table S10 metrics.

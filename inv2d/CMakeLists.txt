@@ -17,7 +17,6 @@ else()
   else()
     find_path(INV2D_EIGEN Eigen/SparseCholesky
       HINTS /opt/homebrew/include/eigen3 /usr/local/include/eigen3 /usr/include/eigen3
-            "${MKL_ROOT}/include/eigen3" "${MKL_ROOT}/Library/include/eigen3"
             "$ENV{CONDA_PREFIX}/include/eigen3" "$ENV{CONDA_PREFIX}/Library/include/eigen3"
       REQUIRED)
   endif()

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 // Goal-oriented C1 Powell-Sabin Adaptive Multigrid-Optimization (PSMT2D-MGOpt):
 //   - Starts from a coarse mesh or physics-driven Auto-L0 triangulation (mesh auto).

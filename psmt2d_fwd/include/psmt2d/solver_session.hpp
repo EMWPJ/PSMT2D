@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 #ifndef PSMT2D_SOLVER_SESSION_HPP
 #define PSMT2D_SOLVER_SESSION_HPP
@@ -47,7 +47,7 @@ struct ElementData {
 struct FreqSnapshot {
   double freq = 0.0;
   bool solve_mode[2] = {false, false}; // [0]: TE, [1]: TM
-  int slot[2] = {-1, -1};              // 1-based PARDISO factor slot per mode
+  int slot[2] = {-1, -1};              // 1-based sparse solver factor slot per mode
   std::vector<double> aval[2];         // Upper-triangular CSR values (interleaved complex)
   std::vector<Complex> u[2];           // Full nodal field vectors (size ndof)
 };
@@ -101,7 +101,7 @@ struct StationTerm {
   double coeff;
 };
 
-// Stateful 2D MT FEM session managing mesh caching, TE/TM PARDISO factor banks,
+// Stateful 2D MT FEM session managing mesh caching, TE/TM sparse solver factor banks,
 // forward solves, discrete adjoint (VJP), and tangent (JVP) operators.
 class SolverSession {
  public:
@@ -167,7 +167,6 @@ class SolverSession {
   // Decoupled TE (all interior DOFs) and TM (earth-only interior DOFs) sparse solvers.
   SparseSolverBank p_te, p_tm;
   std::string solver_name;
-  int opt_iparm1 = 2, opt_iparm7 = 0, opt_iparm20 = 1;
 
   std::vector<std::vector<ScatterEntry>> elem_upper_scatter_te, elem_upper_scatter_tm;
   std::vector<std::vector<BcEntry>> elem_bc_entries_te, elem_bc_entries_tm;
@@ -225,7 +224,7 @@ class SolverSession {
         static_cast<void*>(fn_ptr));
   }
 
-  void release_pardiso();
+  void release_solver();
   void eval_p4c_basis(const ElementData& el, int q, double N[15], double G[15][2]) const;
 
   // Mesh & material loading (mesh_and_material.cpp)

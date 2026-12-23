@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Peijie Wang et al.
-# SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-# See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# See LICENSE and COPYING for full terms.
 """Build and verify Model M5 (2D Ridge-and-Valley Topography Benchmark) for PSMT2D.
 
 Topography z_surf(y) (z positive downward, meters):
@@ -44,10 +44,9 @@ FWD_LIB = _find_fwd_lib()
 
 ENV = os.environ.copy()
 ENV["INV2D_MT2D_LIB"] = FWD_LIB
-for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
     ENV[v] = "1"
 ENV["KMP_USE_SHM"] = "0"
-ENV["MKL_THREADING_LAYER"] = "SEQUENTIAL"
 
 M5_STATIONS = np.linspace(-12000.0, 12000.0, 31)
 M5_FREQS = np.geomspace(0.01, 100.0, 20)

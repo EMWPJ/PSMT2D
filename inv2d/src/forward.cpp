@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 #include "inv2d/hp3_interval.h"
 #include "inv2d/probe_random.hpp"
@@ -182,7 +182,7 @@ int run_forward_impl(const ForwardMesh& mesh, const std::vector<double>& freqs, 
         if (req[0] != '\0' && avail(req)) chosen_solver = req;
       }
       if (chosen_solver.empty()) {
-        static const char* kOrder[] = {"pardiso", "mumps", "umfpack", "eigen", "auto"};
+        static const char* kOrder[] = {"umfpack", "mumps", "eigen", "auto"};
         for (const char* cand : kOrder) {
           if (avail(cand)) { chosen_solver = cand; break; }
         }
@@ -203,7 +203,7 @@ int run_forward_impl(const ForwardMesh& mesh, const std::vector<double>& freqs, 
     env.set("MT2D_QUASI_STATIC", "1");
     env.set("MT2D_ORDER", hp3?"4":"2");
     if(!hp3)env.set("MT2D_HP24_ORDERS", "");
-    if(hp3){env.set("MT2D_HP24_ORDERS",base+".orders");env.set("MT2D_PARDISO_MODE","c6");env.set("MT2D_PARDISO_FACTORS","2");env.set("MT2D_QUAD_SIGMA","1");env.set("MT2D_P2_EXTRACT","grad");env.set("MT2D_ACCURACY_DIAGNOSTICS","0");env.set("MT2D_ACCURACY_VERTICAL_EDGE","0");env.set("MT2D_ACCURACY_CONSISTENT_FLUX","0");env.set("MT2D_AIR_DTN","0");env.set("MT2D_HANGING_FILE","");}
+    if(hp3){env.set("MT2D_HP24_ORDERS",base+".orders");env.set("MT2D_QUAD_SIGMA","1");env.set("MT2D_P2_EXTRACT","grad");env.set("MT2D_ACCURACY_DIAGNOSTICS","0");env.set("MT2D_ACCURACY_VERTICAL_EDGE","0");env.set("MT2D_ACCURACY_CONSISTENT_FLUX","0");env.set("MT2D_AIR_DTN","0");env.set("MT2D_HANGING_FILE","");}
 
     std::string threads = "1";
     if (const char* th = std::getenv("INV2D_THREADS")) {
@@ -213,7 +213,6 @@ int run_forward_impl(const ForwardMesh& mesh, const std::vector<double>& freqs, 
     }
     env.set("OMP_NUM_THREADS", threads);
     env.set("OPENBLAS_NUM_THREADS", threads);
-    env.set("MKL_NUM_THREADS", threads);
     env.set("VECLIB_MAXIMUM_THREADS", threads);
     env.set("MT2D_SIDE_SIG", side);
     env.set("MT2D_SIDE_DL", request.side_depth_left != 0.0 ? std::string(dl) : std::string());
@@ -372,7 +371,7 @@ int run_forward_impl(const ForwardMesh& mesh, const std::vector<double>& freqs, 
          !execution_number(json,"mtype",mtype) || mtype!=6 || !execution_number(json,"factors",factors) ||
          !(factors==2*freqs.size() || (!keep_factors && factors>=2 && factors<=2*freqs.size())) ||
          !execution_number(json,"error",status) || status!=0 ||
-         !(execution_true(json,"solver_executed") || execution_true(json,"pardiso_executed"))){ 
+         !execution_true(json,"solver_executed")){ 
         error="HP3 requires actual order24 selection and C6 dual-factor execution evidence";return 1;
       }
     }

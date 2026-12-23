@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 // Physics-driven automatic L0 coarse triangulation generator for AMR-MG/Opt (v4):
 //   - Derives lateral/depth padding (>= 5 * delta_max), air-layer height (>= 3 * delta_max),

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 #ifndef PSMT2D_SPARSE_SOLVER_HPP
 #define PSMT2D_SPARSE_SOLVER_HPP
@@ -66,8 +66,7 @@ struct SparseSolverBank {
   std::unique_ptr<ISparseSolverBackend> backend;
   bool pattern_bound = false;
 
-  void ensure_backend(const std::string& requested_name,
-                      int opt_iparm1, int opt_iparm7, int opt_iparm20);
+  void ensure_backend(const std::string& requested_name);
 
   void bind_pattern() {
     if (backend && n > 0 && !pattern_bound) {
@@ -134,7 +133,7 @@ struct SparseSolverBank {
 bool sparse_solver_backend_available(const char* name);
 const char* default_sparse_solver_name();
 std::unique_ptr<ISparseSolverBackend> create_sparse_solver_backend(
-    const std::string& requested_name, int opt_iparm1, int opt_iparm7, int opt_iparm20);
+    const std::string& requested_name);
 void sparse_solver_worker_thread_init();
 
 }  // namespace psmt2d

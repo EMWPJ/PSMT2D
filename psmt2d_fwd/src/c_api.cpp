@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Peijie Wang et al.
-// SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-// See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// See LICENSE and COPYING for full terms.
 
 // C ABI entrypoints forwarding to the process-wide SolverSession instance,
 // with top-level exception-to-status guards and argument bounds checks.
@@ -65,7 +65,7 @@ void mt2d_set_freq_threads(int nthreads) {
 void mt2d_session_close(void) {
   try {
     auto& s = psmt2d::session();
-    s.release_pardiso();
+    s.release_solver();
     s.ext_bary = nullptr;
     s.ext_qweight = nullptr;
     s.ext_qsigma = nullptr;

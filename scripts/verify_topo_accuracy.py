@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Peijie Wang et al.
-# SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
-# See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# See LICENSE and COPYING for full terms.
 """Verify 2D topography forward-solver accuracy across four tests:
 1. Mesh-refinement convergence on M5 homogeneous 100 ohm-m ridge-valley (subdiv 1,2,4,8).
 2. Independent SciPy P2 FEM cross-check on M5 homogeneous 100 ohm-m topography (0.01 Hz, 10 Hz).
@@ -37,10 +37,9 @@ WORK = None
 
 ENV = os.environ.copy()
 ENV["INV2D_MT2D_LIB"] = FWD_LIB
-for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
     ENV[v] = "1"
 ENV["KMP_USE_SHM"] = "0"
-ENV["MKL_THREADING_LAYER"] = "SEQUENTIAL"
 
 MU0 = 4.0e-7 * np.pi
 
