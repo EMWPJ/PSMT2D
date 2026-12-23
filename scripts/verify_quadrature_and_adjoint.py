@@ -326,6 +326,12 @@ def verify_c_abi_adjoint(build_dir: pathlib.Path, work_dir: pathlib.Path | None)
     (work_dir / "out_adj_check").mkdir(parents=True, exist_ok=True)
     lib.mt2d_set_keep_factors.argtypes = [ctypes.c_int]
     lib.mt2d_set_freq_threads.argtypes = [ctypes.c_int]
+    lib.mt2d_set_material_mem.argtypes = [
+        ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double), ctypes.c_int, ctypes.c_int,
+        ctypes.POINTER(ctypes.c_double), ctypes.c_int,
+    ]
+    lib.mt2d_set_material_mem.restype = None
     lib.mt2d_run_freqs.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_double), ctypes.c_int]
     lib.mt2d_run_freqs.restype = ctypes.c_int
     lib.mt2d_session_info.argtypes = [ctypes.POINTER(ctypes.c_int)] * 4
@@ -342,10 +348,53 @@ def verify_c_abi_adjoint(build_dir: pathlib.Path, work_dir: pathlib.Path | None)
     lib.mt2d_session_jt.restype = ctypes.c_int
     lib.mt2d_session_close.argtypes = []
 
+    mem_refs = None
+    if not (work_dir / "mesh.sigma_quad.bin").exists():
+        # v4.0 inv2d uses zero-disk-IO in-memory material transfer; supply deterministic
+        # 100-point composite sub-triangle quadrature and heterogeneous positive conductivities.
+        node_lines = [l.strip() for l in (work_dir / "mesh.node").read_text(encoding="utf-8").splitlines()
+                      if l.strip() and not l.strip().startswith("#")]
+        ele_lines = [l.strip() for l in (work_dir / "mesh.ele").read_text(encoding="utf-8").splitlines()
+                     if l.strip() and not l.strip().startswith("#")]
+        nv_m = int(node_lines[0].split()[0])
+        ele_hdr = ele_lines[0].split()
+        nt_m = int(ele_hdr[0])
+        nattr_m = int(ele_hdr[2]) if len(ele_hdr) > 2 else 0
+        p5, w5 = duffy_rule(5)
+        sub4 = [
+            np.array([[1, 0, 0], [0.5, 0.5, 0], [0.5, 0, 0.5]]),
+            np.array([[0.5, 0.5, 0], [0, 1, 0], [0, 0.5, 0.5]]),
+            np.array([[0.5, 0, 0.5], [0, 0.5, 0.5], [0, 0, 1]]),
+            np.array([[0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]]),
+        ]
+        L100_list, W100_list = zip(*(map_subtriangle(S, p5, w5) for S in sub4))
+        bary_arr = np.ascontiguousarray(np.vstack(L100_list).reshape(-1), dtype=np.float64)
+        qw_arr = np.ascontiguousarray(2.0 * np.concatenate(W100_list), dtype=np.float64)
+        rng_m = np.random.default_rng(20261223)
+        qsig_arr = np.full((nt_m, 100), 1.0e-10, dtype=np.float64)
+        for e in range(nt_m):
+            parts = ele_lines[1 + e].split()
+            attr = int(parts[4]) if (nattr_m > 0 and len(parts) > 4) else 1
+            if attr >= 0:
+                qsig_arr[e, :] = np.power(10.0, rng_m.uniform(-2.5, -1.0, size=100))
+        qsig_arr = np.ascontiguousarray(qsig_arr.reshape(-1), dtype=np.float64)
+        stat_sig_arr = np.ascontiguousarray(np.full(nv_m, 0.01, dtype=np.float64))
+        mem_refs = (bary_arr, qw_arr, qsig_arr, stat_sig_arr, nt_m, nv_m)
+
     try:
         os.chdir(work_dir)
         lib.mt2d_set_keep_factors(1)
         lib.mt2d_set_freq_threads(1)
+        if mem_refs is not None:
+            bary_arr, qw_arr, qsig_arr, stat_sig_arr, nt_m, nv_m = mem_refs
+            lib.mt2d_set_material_mem(
+                bary_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                qw_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                qsig_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                nt_m, 100,
+                stat_sig_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                nv_m,
+            )
         freqs = (ctypes.c_double * 1)(1.0)
         rc = lib.mt2d_run_freqs(b"mesh.config", freqs, 1)
         assert rc == 0, f"mt2d_run_freqs failed with rc={rc}"
