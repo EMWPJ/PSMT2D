@@ -497,7 +497,7 @@ def main():
         print(f"  {tag} vs L4_ref8: med_rho={100*np.median(r_err):.4f}%, max_rho={100*max(r_err):.3f}%, med_phs={np.median(p_err):.4f} deg, max_phs={max(p_err):.3f} deg", flush=True)
 
     # Test 2: Independent SciPy P2 FEM cross-check on M5 (TE + TM rho_a and phase)
-    print("\n[Test 2] Independent SciPy P2 FEM vs PSMT2D-MGOpt on M5 (L3_fine4 mesh, TE + TM)", flush=True)
+    print("\n[Test 2] Independent SciPy P2 FEM vs PSMT2D on M5 (L3_fine4 mesh, TE + TM)", flush=True)
     d_l3, V3, T3, A3, S3 = res_levels["L3_fine4"]
     for f_chk in (0.01, 10.0):
         T_chk = round(1.0 / f_chk, 8)

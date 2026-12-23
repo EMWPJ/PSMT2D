@@ -436,8 +436,11 @@ def main() -> int:
             st = json.loads(st_path.read_text(encoding="utf-8"))
             print(f"[{case}] intergrid P/P^T transpose_rel = {st['transpose_rel']:.3e}")
             assert st["transpose_rel"] < 1.0e-11, f"Intergrid P/P^T error too large: {st['transpose_rel']}"
-        if first_work is None and (cdir / "out" / "work_coarse" / "mesh.config").exists():
-            first_work = cdir / "out" / "work_coarse"
+        if first_work is None:
+            for cand in [cdir / "out" / "work_amr", cdir / "out" / "work_coarse", *sorted((cdir / "out").glob("work_*"))]:
+                if (cand / "mesh.config").exists():
+                    first_work = cand
+                    break
     assert first_work is not None and (first_work / "mesh.config").exists(), (
         "No work directory with mesh.config available for C ABI <Jv,w>==<v,J^Tw> adjoint assertion"
     )

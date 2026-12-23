@@ -1,6 +1,6 @@
-# PSMT2D-MGOpt
+# PSMT2D
 
-English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBILITY_MANIFEST.md)
+English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBILITY_MANIFEST.md) | [GitHub](https://github.com/EMWPJ/PSMT2D)
 
 2D magnetotelluric (MT) inversion with surface topography on unstructured triangular meshes using $C^1$ Powell-Sabin spline conductivity parameterization, mixed-order $P_2/P_4$ finite elements, and full-multigrid nested MG/Opt optimization.
 
@@ -8,7 +8,7 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
 
 - `psmt2d_fwd/`: C++14 shared library (`libpsmt2d_fwd`) implementing mixed-order $P_2/P_4$ FEM forward modeling with 100-point composite sub-triangle quadrature, decoupled TE and earth-only TM complex-symmetric sparse systems, discrete adjoint ($J^\top v$), and frequency-selected tangent ($J v$) operators. Dense element contractions use Eigen; sparse linear solves use pluggable `ISparseSolverBackend` backends (SuiteSparse UMFPACK default on native `arm64`/Linux, optional MUMPS or Intel oneMKL PARDISO, built-in Eigen `SparseLU` fallback).
   - `include/psmt2d/psmt2d_c_api.h`: Public `mt2d_*` C ABI for session lifecycle, in-memory conductivity transfer, forward evaluation, adjoint, and JVP.
-  - `include/psmt2d/sparse_solver_backend.hpp` & `src/sparse_solver_*.cpp`: Pluggable direct solver backends (UMFPACK, MUMPS, MKL PARDISO, Eigen `SparseLU`).
+  - `include/psmt2d/sparse_solver.hpp` & `src/sparse_solver_*.cpp`: Pluggable direct solver backends (UMFPACK, MUMPS, MKL PARDISO, Eigen `SparseLU`).
   - `include/psmt2d/fem_basis.hpp`: $P_2/P_4$ reference shape functions, 1D layered half-space boundary conditions, and Eigen GEMM wrappers.
   - `include/psmt2d/solver_session.hpp`: `SolverSession` state and quadrature-cache structures.
   - `src/mesh_and_material.cpp`: In-memory & SIGQ2/SACC2 material loading, mixed $P_2/P_4$ DOF numbering, master-slave edge constraints, CSR assembly patterns, and element matrices.
@@ -40,7 +40,7 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
   - Automated run verification (`scripts/check_run.py` without `--plot`): Python 3 standard library only.
   - Section plotting (`scripts/check_run.py --plot`): `numpy`, `matplotlib`.
   - OOD perturbation generation (`scripts/run_ood_perturbations.py`), quadrature/adjoint verification (`scripts/verify_quadrature_and_adjoint.py`), and data-misfit scoring (`scripts/score_common_working_points.py` without `--mesh`/`--simpeg-mesh`): `numpy` only (add `matplotlib`, `scipy`, `discretize` for optional ROI roughness/RMSE scoring).
-  - COPROD2 conductance post-processing (`scripts/compute_coprod2_conductance.py`): `pip install -r scripts/requirements.txt` (`numpy>=2.0`, `scipy>=1.10`, `matplotlib>=3.7`, `discretize>=0.12`).
+  - COPROD2 conductance post-processing (`scripts/compute_coprod2_conductance.py`): `pip install -r scripts/requirements.txt` (`numpy>=2.0`, `scipy>=1.10`, `matplotlib>=3.7`).
   - Optional topography mesh regeneration / cross-solver audit (`scripts/build_and_verify_m5_topo.py`, `scripts/verify_topo_accuracy.py`): additionally requires `triangle` (not needed to run the bundled benchmarks).
 
 ## Building
@@ -210,7 +210,7 @@ PSMT2D_FULL_FREQ=1 ./examples/run_case.sh coprod2
 python3 scripts/check_run.py coprod2 --ablation full_freq
 ```
 
-## Non-Ideal Perturbations, SimPEG Reference & Verification Scripts
+## Non-Ideal Perturbations & Verification Scripts
 
 - **Non-ideal R1-R4 tests (ESM Tables S6-S7)**:
   ```bash
@@ -222,9 +222,6 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
   # Check bundled heterogeneous COPROD2 model directly, or run ./examples/run_case.sh m1_commemi2d1 first
   python3 scripts/verify_quadrature_and_adjoint.py --mesh examples/coprod2/reference_models/ours_model.mesh
   python3 scripts/verify_quadrature_and_adjoint.py --cases m1_commemi2d1 m4_continuous
-  ```
-- **SimPEG reference benchmarks (Section 5.1 / ESM Table S7)**:
-  ```bash
   ```
 - **Key-validated offline RMS & ROI scoring (`scripts/score_common_working_points.py`)**:
   ```bash
@@ -239,7 +236,7 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 ## Verified Build & Benchmark Environment
 
 - **Workstation**: Apple M5 Pro (18-core ARM64 CPU, 48 GB RAM), macOS 27.0.1
-- **PSMT2D-MGOpt binary**: Native `arm64` Mach-O executable (AppleClang 21.0.0, CMake 4.0.2, **Eigen 5.0.1**, **SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` with built-in Eigen `SparseLU` fallback; zero Rosetta 2 translation required; optional MUMPS and Intel oneMKL PARDISO backends remain supported)
+- **PSMT2D binary**: Native `arm64` Mach-O executable (AppleClang 21.0.0, CMake 4.0.2, **Eigen 5.0.1**, **SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` with built-in Eigen `SparseLU` fallback; zero Rosetta 2 translation required; optional MUMPS and Intel oneMKL PARDISO backends remain supported)
 - **SimPEG baseline & post-processing**: Native `arm64` Python 3.13.12, NumPy 2.4.6, SciPy 1.17.1, Matplotlib 3.10.8, `discretize` 0.12.0, SimPEG 0.25.2, `pymatsolver` 0.4.0 (`RobustMumps`)
 
 See [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md) for full checksums, verification criteria, and benchmark provenance.

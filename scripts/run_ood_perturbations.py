@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
 # See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
 """Generate and optionally run the 9 non-ideal robustness tests (R1a-R1d, R2a-R2b, R3a-R3b, R4)
-documented in Section 5.3 and ESM Tables S6-S7 of the PSMT2D-MGOpt manuscript.
+documented in Section 5.3 and ESM Tables S6-S7 of the PSMT2D manuscript.
 
 All datasets are derived deterministically from the bundled M1 (examples/m1_commemi2d1) and
 M2 (examples/m2_threeblock) inputs using numpy.random.default_rng(20261203).

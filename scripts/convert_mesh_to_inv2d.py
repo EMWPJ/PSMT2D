@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
 # See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
 """Convert Triangle (.node/.ele) or Gmsh (.msh v2/v4) air-earth meshes into
-the `# inv2d mesh 1` ASCII format consumed by PSMT2D-MGOpt.
+the `# inv2d mesh 1` ASCII format consumed by PSMT2D.
 
 Usage examples:
   # From Triangle output (prefix.node + prefix.ele) + station y-coordinates

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Peijie Wang et al.
 # SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
 # See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
-"""Build and verify Model M5 (2D Ridge-and-Valley Topography Benchmark) for PSMT2D-MGOpt.
+"""Build and verify Model M5 (2D Ridge-and-Valley Topography Benchmark) for PSMT2D.
 
 Topography z_surf(y) (z positive downward, meters):
   - Mountain ridge (hill): peak -800 m (800 m elevation) at y = -4.0 km (sigma = 2.2 km)

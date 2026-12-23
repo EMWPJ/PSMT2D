@@ -1,108 +1,53 @@
 {
   "versions": {
-    "python": "3.13.12",
-    "numpy": "2.4.6",
+    "python": "3.13.11",
+    "numpy": "2.4.2",
     "scipy": "1.17.1",
-    "matplotlib": "3.10.8",
-    "discretize": "0.12.0"
+    "matplotlib": "3.10.8"
   },
   "basin_0p5_3p0km": {
     "ours_linear_tri": {
       "west_0_150": {
-        "median_S": 510.99,
-        "mean_S": 622.69
+        "median_S": 503.91,
+        "mean_S": 536.58
       },
       "mid_150_280": {
-        "median_S": 519.17,
-        "mean_S": 731.16
+        "median_S": 468.77,
+        "mean_S": 687.01
       },
       "east_280_406": {
-        "median_S": 373.58,
-        "mean_S": 3521.56
+        "median_S": 352.93,
+        "mean_S": 877.4
       },
       "east_masked_tobe_335_365": {
-        "median_S": 369.47,
-        "mean_S": 479.2
-      }
-    },
-    "simpeg_linear_nd": {
-      "west_0_150": {
-        "median_S": 509.89,
-        "mean_S": 602.69
-      },
-      "mid_150_280": {
-        "median_S": 525.83,
-        "mean_S": 669.63
-      },
-      "east_280_406": {
-        "median_S": 366.72,
-        "mean_S": 2943.26
-      },
-      "east_masked_tobe_335_365": {
-        "median_S": 357.07,
-        "mean_S": 524.95
-      }
-    },
-    "simpeg_cell_lookup": {
-      "west_0_150": {
-        "median_S": 515.97,
-        "mean_S": 659.71
-      },
-      "mid_150_280": {
-        "median_S": 559.14,
-        "mean_S": 747.49
-      },
-      "east_280_406": {
-        "median_S": 355.87,
-        "mean_S": 6548.74
-      },
-      "east_masked_tobe_335_365": {
-        "median_S": 365.51,
-        "mean_S": 571.07
+        "median_S": 320.72,
+        "mean_S": 485.67
       }
     }
   },
   "nacp_130_240km": {
     "8_30km": {
       "ours_linear_tri": {
-        "peak_S": 21706.5,
-        "peak_y_km": 185.0,
-        "mean_S": 2152.2,
-        "lat_int_MSm": 238.83
-      },
-      "simpeg_cell_lookup": {
-        "peak_S": 20206.7,
-        "peak_y_km": 184.0,
-        "mean_S": 2632.3,
-        "lat_int_MSm": 292.16
+        "peak_S": 33500.1,
+        "peak_y_km": 158.0,
+        "mean_S": 4153.2,
+        "lat_int_MSm": 459.59
       }
     },
     "5_35km": {
       "ours_linear_tri": {
-        "peak_S": 23298.6,
-        "peak_y_km": 185.0,
-        "mean_S": 2842.7,
-        "lat_int_MSm": 315.31
-      },
-      "simpeg_cell_lookup": {
-        "peak_S": 23797.3,
-        "peak_y_km": 184.0,
-        "mean_S": 3671.4,
-        "lat_int_MSm": 407.43
+        "peak_S": 51154.8,
+        "peak_y_km": 157.0,
+        "mean_S": 5914.2,
+        "lat_int_MSm": 653.46
       }
     },
     "8_40km": {
       "ours_linear_tri": {
-        "peak_S": 40443.7,
-        "peak_y_km": 140.0,
-        "mean_S": 4299.3,
-        "lat_int_MSm": 476.44
-      },
-      "simpeg_cell_lookup": {
-        "peak_S": 23897.5,
-        "peak_y_km": 184.0,
-        "mean_S": 4826.0,
-        "lat_int_MSm": 535.38
+        "peak_S": 53727.4,
+        "peak_y_km": 157.0,
+        "mean_S": 6491.2,
+        "lat_int_MSm": 714.94
       }
     }
   }

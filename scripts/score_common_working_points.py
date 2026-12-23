@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Peijie Wang et al.
 # SPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-Intel-MKL-Linking-Exception
 # See LICENSE, COPYING, and LICENSE_MKL_EXCEPTION for full terms.
-"""Unified offline scorer for PSMT2D-MGOpt and SimPEG benchmark outputs.
+"""Unified offline scorer for PSMT2D and SimPEG benchmark outputs.
 
 Computes under a single consistent convention:
   1. Key-matched (site, period, component) pairing with 1-to-1 bijection,

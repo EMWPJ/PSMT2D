@@ -1,4 +1,4 @@
-# PSMT2D-MGOpt v4.0 Linux (`x86_64` WSL2) Cross-Platform Validation Report
+# PSMT2D v4.0 Linux (`x86_64` WSL2) Cross-Platform Validation Report
 
 - **Date**: 2026-12-23
 - **Base commit**: `e73b32c` (`v4.0` Auto-L0 AMR-MGOpt + separable anisotropic Huber-TV)
@@ -83,7 +83,7 @@ Following the patch in `inv2d/src/amr_mgopt_invert.cpp` wiring `PSMT2D_SKIP_COAR
 ```latex
 \begin{table}[htbp]
 \centering
-\caption{Cross-platform Linux \texttt{x86\_64} (Ubuntu 22.04 WSL2, GCC 11.4, 24 logical cores, 54\,GiB RAM) verification of \textsc{PSMT2D-MGOpt} v4.0 across sparse direct solver backends and thread counts (1T serial vs.\ 12T frequency-parallel).}
+\caption{Cross-platform Linux \texttt{x86\_64} (Ubuntu 22.04 WSL2, GCC 11.4, 24 logical cores, 54\,GiB RAM) verification of \textsc{PSMT2D} v4.0 across sparse direct solver backends and thread counts (1T serial vs.\ 12T frequency-parallel).}
 \label{tab:linux_x86_backends}
 \begin{tabular}{llrrrrrrr}
 \hline
@@ -112,7 +112,7 @@ COPROD2 (Field)   & PARDISO   & 525.76 & 110.89 & 4.74$\times$ & 2543 / 3074 & 1
 ```latex
 \begin{table}[htbp]
 \centering
-\caption{Same-code ablation study of \textsc{PSMT2D-MGOpt} v4.0 (\texttt{Auto-L0} AMR-MG/Opt + separable Huber-TV) on Linux \texttt{x86\_64} with Intel MKL PARDISO (12 threads).}
+\caption{Same-code ablation study of \textsc{PSMT2D} v4.0 (\texttt{Auto-L0} AMR-MG/Opt + separable Huber-TV) on Linux \texttt{x86\_64} with Intel MKL PARDISO (12 threads).}
 \label{tab:v4_ablations_linux}
 \begin{tabular}{llrrrrrr}
 \hline

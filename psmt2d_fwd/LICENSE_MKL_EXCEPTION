@@ -1,7 +1,7 @@
 Copyright (c) 2026 Peijie Wang, Xinyu Wang, Yurong Mao, Xingbing Xie,
 Lei Zhou, and Liangjun Yan.
 
-psmt2d_fwd (part of PSMT2D-MGOpt) is free software: you can redistribute it
+psmt2d_fwd (part of PSMT2D) is free software: you can redistribute it
 and/or modify it under the terms of the GNU Lesser General Public License as
 published by the Free Software Foundation, either version 3 of the License,
 or (at your option) any later version
@@ -10,7 +10,7 @@ or (at your option) any later version
 Additional Permission under Section 7 of the GNU General Public License,
 Version 3 (Intel oneAPI MKL Linking Exception):
 
-As a special exception, the copyright holders of PSMT2D-MGOpt give you
+As a special exception, the copyright holders of PSMT2D give you
 permission to link libpsmt2d_fwd with the Intel oneAPI Math Kernel Library
 (Intel oneMKL / libmkl_rt) or derivatives thereof, and to distribute the
 resulting combined or linked work (including prebuilt binaries and container

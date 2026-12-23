@@ -1,6 +1,6 @@
-# PSMT2D-MGOpt
+# PSMT2D
 
-[English](README.md) | 简体中文 | [复现清单 (REPRODUCIBILITY_MANIFEST.md)](REPRODUCIBILITY_MANIFEST.md)
+[English](README.md) | 简体中文 | [复现清单 (REPRODUCIBILITY_MANIFEST.md)](REPRODUCIBILITY_MANIFEST.md) | [GitHub](https://github.com/EMWPJ/PSMT2D)
 
 基于非结构三角网格、支持二维起伏地形的大地电磁（MT）反演软件，采用 $C^1$ Powell-Sabin 样条电导率参数化、混合阶 $P_2/P_4$ 有限元正演与完全多重网格嵌套 MG/Opt（FMG-Nested-MG/Opt）反演算法。
 
@@ -8,7 +8,7 @@
 
 - `psmt2d_fwd/`：C++14 共享库（`libpsmt2d_fwd`），实现混合阶 $P_2/P_4$ 有限元正演、100 点复合子三角形数值积分、TE（全内点）与 TM（仅地下内点）解耦复对称稀疏求解、离散伴随（$J^\top v$）及频率筛选切线性算子（$J v$）。稠密单元矩阵运算使用 Eigen，稀疏线性求解采用可插拔 `ISparseSolverBackend` 后端（原生 `arm64`/Linux 默认 SuiteSparse UMFPACK，可选 MUMPS 或 Intel oneMKL PARDISO，内置 Eigen `SparseLU` 兜底）。
   - `include/psmt2d/psmt2d_c_api.h`：公共 `mt2d_*` C ABI 接口（会话生命周期、内存直传电导率、正演、伴随与 JVP）。
-  - `include/psmt2d/sparse_solver_backend.hpp` 与 `src/sparse_solver_*.cpp`：可插拔稀疏直接求解后端（UMFPACK、MUMPS、MKL PARDISO、Eigen `SparseLU`）。
+  - `include/psmt2d/sparse_solver.hpp` 与 `src/sparse_solver_*.cpp`：可插拔稀疏直接求解后端（UMFPACK、MUMPS、MKL PARDISO、Eigen `SparseLU`）。
   - `include/psmt2d/fem_basis.hpp`：$P_2/P_4$ 参考单元形函数、一维层状半空间边界场与 Eigen GEMM 封装。
   - `include/psmt2d/solver_session.hpp`：`SolverSession` 会话状态与积分点正演场缓存结构。
   - `src/mesh_and_material.cpp`：内存直传与 SIGQ2/SACC2 物性加载、混合阶 $P_2/P_4$ 自由度编号、主从边约束、CSR 稀疏图与单元矩阵预计算。
@@ -40,7 +40,7 @@
   - 自动结果验收（不带 `--plot` 的 `scripts/check_run.py`）：仅需 Python 3 标准库。
   - 剖面绘图（`scripts/check_run.py --plot`）：`numpy`、`matplotlib`。
   - 非理想扰动生成（`scripts/run_ood_perturbations.py`）、积分/伴随核验（`scripts/verify_quadrature_and_adjoint.py`）与纯数据拟合评分（不带 `--mesh`/`--simpeg-mesh` 的 `scripts/score_common_working_points.py`）：仅需 `numpy`（启用 ROI 粗糙度/RMSE 评分时额外需 `matplotlib`、`scipy`、`discretize`）。
-  - COPROD2 电导后处理（`scripts/compute_coprod2_conductance.py`）：执行 `pip install -r scripts/requirements.txt`（`numpy>=2.0`、`scipy>=1.10`、`matplotlib>=3.7`、`discretize>=0.12`）。
+  - COPROD2 电导后处理（`scripts/compute_coprod2_conductance.py`）：执行 `pip install -r scripts/requirements.txt`（`numpy>=2.0`、`scipy>=1.10`、`matplotlib>=3.7`）。
   - 可选地形网格重生成与跨求解器精度核实（`scripts/build_and_verify_m5_topo.py`、`scripts/verify_topo_accuracy.py`）：额外需 `triangle`（直接运行仓库内全部 6 套基准算例无需安装）。
 
 ## 编译方式
@@ -210,7 +210,7 @@ PSMT2D_FULL_FREQ=1 ./examples/run_case.sh coprod2
 python3 scripts/check_run.py coprod2 --ablation full_freq
 ```
 
-## 非理想扰动、SimPEG 对照与数值核验脚本
+## 非理想扰动与数值核验脚本
 
 - **非理想 R1-R4 测试（电子补充材料表 S6-S7）**：
   ```bash
@@ -222,9 +222,6 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
   # 可直接校验内置 COPROD2 非均匀参考模型，或先运行 ./examples/run_case.sh m1_commemi2d1
   python3 scripts/verify_quadrature_and_adjoint.py --mesh examples/coprod2/reference_models/ours_model.mesh
   python3 scripts/verify_quadrature_and_adjoint.py --cases m1_commemi2d1 m4_continuous
-  ```
-- **SimPEG 基准对照运行（第 5.1 节 / 表 S7）**：
-  ```bash
   ```
 - **按键校验离线 RMS 与 ROI 评分（`scripts/score_common_working_points.py`）**：
   ```bash
@@ -239,7 +236,7 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 ## 已验证的构建与基准环境
 
 - **工作站**：Apple M5 Pro（18 核 ARM64 CPU，48 GB 内存），macOS 27.0.1
-- **PSMT2D-MGOpt 二进制**：原生 `arm64` Mach-O 可执行文件（AppleClang 21.0.0、CMake 4.0.2、**Eigen 5.0.1**、**SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` 并内置 Eigen `SparseLU` 兜底，无需 Rosetta 2 转译；仍兼容可选 MUMPS 与 Intel oneMKL PARDISO 后端）
+- **PSMT2D 二进制**：原生 `arm64` Mach-O 可执行文件（AppleClang 21.0.0、CMake 4.0.2、**Eigen 5.0.1**、**SuiteSparse UMFPACK 7.12.2** `UMFPACK_STRATEGY_SYMMETRIC` 并内置 Eigen `SparseLU` 兜底，无需 Rosetta 2 转译；仍兼容可选 MUMPS 与 Intel oneMKL PARDISO 后端）
 - **SimPEG 基线与后处理**：原生 `arm64` Python 3.13.12、NumPy 2.4.6、SciPy 1.17.1、Matplotlib 3.10.8、`discretize` 0.12.0、SimPEG 0.25.2、`pymatsolver` 0.4.0（`RobustMumps`）
 
 完整校验和、验收容差与算例来源说明见 [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md)。
