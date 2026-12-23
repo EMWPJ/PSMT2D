@@ -2,8 +2,6 @@
 numpy>=2.0
 scipy>=1.10
 matplotlib>=3.7
-discretize>=0.12
 
 # Optional dependencies (not required to run or verify bundled C++ benchmarks):
-#   SimPEG reference benchmarks (scripts/run_simpeg_benchmarks.py): simpeg>=0.25, pymatsolver>=0.4
 #   Topography mesh rebuild/audit (scripts/build_and_verify_m5_topo.py, verify_topo_accuracy.py): triangle

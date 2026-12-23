@@ -21,7 +21,7 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
   - `src/forward.cpp`, `src/forward_session.cpp`, `src/forward_gradients.cpp`, & `include/inv2d/forward_internal.hpp`: Forward-solver wrapper, retained-factor `HP3DataSession` lifecycle, and alternative parameterization gradients.
   - `src/invert.cpp`, `src/invert_io.cpp`, `src/invert_policy.cpp`, `src/invert_postfit.cpp`, & `include/inv2d/invert_detail.hpp`: Single-grid inversion driver, I/O and deflation helpers, regularization cooling/stagnation policies, and constrained post-fit refinement. (Additional experimental/legacy parameterization sources in `inv2d/src/` are retained for single-grid research extensions and are unused on the default `nested_mgopt 1` Powell-Sabin GNCG path.)
 - `examples/`: Input meshes, observation files, and control files for all six benchmark cases in the manuscript (`m1_commemi2d1`, `m2_threeblock`, `m3_dipping`, `m4_continuous`, `m5_topography`, and `coprod2`), together with `run_case.sh`, `m4_continuous/run_fine_only.ctl`, `m5_topography/run_flat.ctl`, and bundled COPROD2 final models (`coprod2/reference_models/`) for conductance post-processing.
-- `scripts/`: Automated verification and section plotting (`check_run.py`), key-validated offline $L_2$/Huber RMS and common-grid ROI scorer (`score_common_working_points.py`), universal Triangle/Gmsh mesh converter (`convert_mesh_to_inv2d.py`), native $C^1$ PS spline vs.\ P1 benchmark metric evaluator (`compute_benchmark_metrics.py`), 2D topography forward checks including independent SciPy $P_2$ TE+TM (`verify_topo_accuracy.py`), M5 topography builder (`build_and_verify_m5_topo.py`), $P_4$ quadrature, PS regularization, and live C ABI adjoint check (`verify_quadrature_and_adjoint.py`), non-ideal R1-R4 perturbation generator/runner (`run_ood_perturbations.py`), SimPEG reference benchmark runner (`run_simpeg_benchmarks.py`), COPROD2 conductance post-processing (`compute_coprod2_conductance.py`), and Python dependency specification (`requirements.txt`).
+- `scripts/`: Automated verification and section plotting (`check_run.py`), key-validated offline $L_2$/Huber RMS and common-grid ROI scorer (`score_common_working_points.py`), universal Triangle/Gmsh mesh converter (`convert_mesh_to_inv2d.py`), native $C^1$ PS spline vs.\ P1 benchmark metric evaluator (`compute_benchmark_metrics.py`), 2D topography forward checks including independent SciPy $P_2$ TE+TM (`verify_topo_accuracy.py`), M5 topography builder (`build_and_verify_m5_topo.py`), $P_4$ quadrature, PS regularization, and live C ABI adjoint check (`verify_quadrature_and_adjoint.py`), non-ideal R1-R4 perturbation generator/runner (`run_ood_perturbations.py`), COPROD2 conductance post-processing (`compute_coprod2_conductance.py`), and Python dependency specification (`requirements.txt`).
 - `REPRODUCIBILITY_MANIFEST.md`: Full index of benchmark commands, ESM Table S8 ablation verification, bundled reference model checksums, Section 5.1 verification metrics, ESM Table S7 mesh/perturbation recipes, SimPEG baseline environment, and worked COPROD2 EDI conversion check.
 
 ## Dependencies & Platform Support
@@ -41,7 +41,6 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
   - Section plotting (`scripts/check_run.py --plot`): `numpy`, `matplotlib`.
   - OOD perturbation generation (`scripts/run_ood_perturbations.py`), quadrature/adjoint verification (`scripts/verify_quadrature_and_adjoint.py`), and data-misfit scoring (`scripts/score_common_working_points.py` without `--mesh`/`--simpeg-mesh`): `numpy` only (add `matplotlib`, `scipy`, `discretize` for optional ROI roughness/RMSE scoring).
   - COPROD2 conductance post-processing (`scripts/compute_coprod2_conductance.py`): `pip install -r scripts/requirements.txt` (`numpy>=2.0`, `scipy>=1.10`, `matplotlib>=3.7`, `discretize>=0.12`).
-  - Optional SimPEG reference runs (`scripts/run_simpeg_benchmarks.py`): additionally requires `simpeg>=0.25` and `pymatsolver>=0.4`.
   - Optional topography mesh regeneration / cross-solver audit (`scripts/build_and_verify_m5_topo.py`, `scripts/verify_topo_accuracy.py`): additionally requires `triangle` (not needed to run the bundled benchmarks).
 
 ## Building
@@ -226,8 +225,6 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
   ```
 - **SimPEG reference benchmarks (Section 5.1 / ESM Table S7)**:
   ```bash
-  python3 scripts/run_simpeg_benchmarks.py --verify-meshes
-  python3 scripts/run_simpeg_benchmarks.py --case m1_commemi2d1 --out-dir /tmp/simpeg_m1
   ```
 - **Key-validated offline RMS & ROI scoring (`scripts/score_common_working_points.py`)**:
   ```bash
