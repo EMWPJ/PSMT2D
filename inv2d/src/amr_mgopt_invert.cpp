@@ -174,9 +174,15 @@ int init_amr_l0_mesh_and_stations(const Control& control, const std::vector<Datu
                                   std::vector<std::pair<double, double>>& stations,
                                   bool& used_auto_l0, InvertStatus& status) {
   std::string error;
-  const std::string start_mesh_path = !control.coarse_mesh.empty() ? control.coarse_mesh : control.mesh_path;
+  const bool skip_coarse = env_flag_enabled("PSMT2D_SKIP_COARSE");
+  const bool has_explicit_fine =
+      !control.mesh_path.empty() && control.mesh_path != "auto" && control.mesh_path != "AUTO";
+  const std::string start_mesh_path =
+      (skip_coarse && has_explicit_fine)
+          ? control.mesh_path
+          : (!control.coarse_mesh.empty() ? control.coarse_mesh : control.mesh_path);
   const bool explicit_auto = (start_mesh_path == "auto" || start_mesh_path == "AUTO");
-  const bool env_auto_l0 = env_flag_enabled("PSMT2D_AMR_AUTO_L0");
+  const bool env_auto_l0 = !skip_coarse && env_flag_enabled("PSMT2D_AMR_AUTO_L0");
   used_auto_l0 = (explicit_auto || env_auto_l0);
 
   if (used_auto_l0) {
@@ -1921,7 +1927,9 @@ AmrLevelSetup prepare_amr_level_context(
       if (tr_rel > 1e-11) {
         throw std::runtime_error("AMR MG/Opt prolongation adjointness check failed");
       }
-      setup.has_multigrid = true;
+      if (!env_flag_enabled("PSMT2D_SKIP_VCYCLE")) {
+        setup.has_multigrid = true;
+      }
     }
   }
   return setup;
@@ -2382,7 +2390,7 @@ AmrRefineDecision evaluate_amr_level_stopping(
   std::string error;
   if (!sess_is_full || pred.empty()) {
     if (!sess_is_full && sess) {
-      if (lvl == 0) {
+      if (lvl == 0 && !env_flag_enabled("PSMT2D_SKIP_COARSE")) {
         st.coarse_fwd += sess->full_forward_calls();
         st.coarse_adj += sess->adjoint_calls();
         st.coarse_jvp += sess->jvp_calls();
@@ -2579,7 +2587,13 @@ int invert_amr_mgopt(const Control& control, const std::string& lib_path, Invert
   st.huber_delta = (control.huber_delta > 0.0 && std::isfinite(control.huber_delta)) ? control.huber_delta : 0.0;
   st.allow_auto_huber = !(st.huber_delta > 0.0) && !env_flag_enabled("PSMT2D_AMR_NO_AUTO_HUBER");
   st.auto_huber_max_out_frac = parse_env_double("PSMT2D_AMR_OUTLIER_MAX_FRAC", 0.12, 0.05, 0.30);
-  st.max_amr_levels = parse_env_int("PSMT2D_AMR_LEVELS", 3, 0, 6, &st.amr_levels_explicit);
+  const bool skip_coarse = env_flag_enabled("PSMT2D_SKIP_COARSE");
+  if (skip_coarse) {
+    st.max_amr_levels = 0;
+    st.amr_levels_explicit = true;
+  } else {
+    st.max_amr_levels = parse_env_int("PSMT2D_AMR_LEVELS", 3, 0, 6, &st.amr_levels_explicit);
+  }
 
   EarthMeshData cur_e = extract_earth(cur_mesh);
   if (cur_e.full_idx.size() < 3) {
@@ -2692,7 +2706,7 @@ int invert_amr_mgopt(const Control& control, const std::string& lib_path, Invert
       }
 
       if (sess) {
-        if (lvl == 0) {
+        if (lvl == 0 && !skip_coarse) {
           st.coarse_fwd += sess->full_forward_calls();
           st.coarse_adj += sess->adjoint_calls();
           st.coarse_jvp += sess->jvp_calls();
