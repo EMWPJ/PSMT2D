@@ -13,7 +13,7 @@
   - `include/psmt2d/solver_session.hpp`：`SolverSession` 会话状态与积分点正演场缓存结构。
   - `src/mesh_and_material.cpp`：内存直传与 SIGQ2/SACC2 物性加载、混合阶 $P_2/P_4$ 自由度编号、主从边约束、CSR 稀疏图与单元矩阵预计算。
   - `src/forward_solve.cpp`：TE/TM 稀疏刚度阵组装、跨频点并行直接求解与测站响应提取。
-  - `src/adjoint_tangent.cpp`：1 GB 惰性正演场缓存、仅地下单元离散伴随（$J^\top v$）与频率重要性筛选切线性（$J v$）。
+  - `src/adjoint_tangent.cpp`：按需正演场缓冲、仅地下单元离散伴随（$J^\top v$）与频率重要性筛选切线性（$J v$）。
   - `src/c_api.cpp`：薄层 `extern "C"` 桥接接口，直接委托给 `SolverSession`。
 - `inv2d/`：C++14 反演核心库与命令行程序（`inv2d`、`inv2d_synth`、`inv2d_imprint`、`inv2d_unit_tests`、`inv2d_regularization_unit`），实现 Powell-Sabin $C^1$ 插值与全域/测区正则化、精确双网格延拓/伴随限制、自动 $\lambda_0$ 标定与嵌套 MG/Opt 高斯-牛顿-CG 优化。
   - `src/nested_mgopt_invert.cpp`：三阶段 FMG-Nested-MG/Opt 主驱动（阶段 1 粗网 FMG 热启动含 1-DOF 背景预对齐与 Rayleigh 商 $\lambda_0$ 标定、阶段 2 细网验真与 $\tau_c$ 校正 V-cycle 并于阶段 2→3 直接复用细网格会话、阶段 3 细网 GNCG 精修，另含默认关闭的可选可行域最小构造 KKT 抛光）。
@@ -27,7 +27,7 @@
 ## 环境依赖与平台支持
 
 - **操作系统与 CPU 架构**：POSIX Linux、macOS（原生 `arm64` Apple Silicon 或 `x86_64`）或 Windows WSL2（不支持原生 Windows MSVC，CMake 会显式拒绝）。在 Apple Silicon macOS 上，采用 SuiteSparse UMFPACK 或 MUMPS 的原生 `arm64` 构建无需 Rosetta 2。
-- **内存要求**：$\le 20$ 频点需 $\ge 4\,\mathrm{GiB}$ 内存（M1/M4/M5 峰值 RSS $1.4\text{--}3.1\,\mathrm{GiB}$）；$\ge 25$ 频点宽频剖面建议 $\ge 8\,\mathrm{GiB}$（COPROD2/M2 在 8–12 线程下峰值 RSS $3.6\text{--}6.3\,\mathrm{GiB}$）。
+- **内存要求**：$\le 20$ 频点需 $\ge 4\,\mathrm{GiB}$ 内存（M1/M4/M5 峰值 RSS $1.4\text{--}3.1\,\mathrm{GiB}$）；$\ge 25$ 频点、$\ge 8{,}000$ 顶点宽频实测剖面建议 $\ge 16\,\mathrm{GB}$（COPROD2/M2 在 8–12 线程下峰值 RSS $3.6\text{--}6.3\,\mathrm{GiB}$）。
 - **C++14 编译器**：GCC >= 7、Clang >= 10 或 AppleClang。
 - **CMake**：>= 3.20。
 - **Eigen**：仅头文件 >= 3.4（工作站验证 **Eigen 5.0.1**，Linux CI 验证 **3.4.0**，MPL-2.0）。
@@ -79,7 +79,7 @@ mv examples/m1_commemi2d1/out examples/m1_commemi2d1/out_t1
 python3 scripts/check_run.py m1_commemi2d1
 ```
 
-内置默认算例一览（`examples/run_case.sh` 默认运行 `Auto-L0` 自适应 `AMR-MG/Opt` 与可分各向异性 Huber-TV 正则化；`python3 scripts/check_run.py <case>` 自动验收默认配置）：
+内置默认算例一览（`examples/run_case.sh` 调用 `examples/<case>/run.ctl` 中的 `mesh auto` 自动 $L_0$ 剖分、Rivara 自适应加密与可分离伪 Huber TV 正则化；`python3 scripts/check_run.py <case>` 自动验收默认配置；下表列出电子补充材料表 S4/S12 归档验证基准）：
 
 | 算例 | 说明 | 自适应地下顶点数 | 预期最终 RMS | 预期 $\Phi_m$ | 1T / 12T 耗时（s） |
 | :--- | :--- | :---: | :---: | :---: | :---: |

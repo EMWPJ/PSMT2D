@@ -1,0 +1,17 @@
+# Synthetic Benchmark Dataset License (CC-BY-4.0)
+
+All synthetic magnetotelluric benchmark models, meshes, and ModEM-format
+observation files under `examples/m1_commemi2d1/`, `examples/m2_threeblock/`,
+`examples/m3_dipping/`, `examples/m4_continuous/`, and `examples/m5_topography/`
+are licensed under the Creative Commons Attribution 4.0 International License
+(CC-BY-4.0):
+
+  https://creativecommons.org/licenses/by/4.0/
+
+The COPROD2 field dataset under `examples/coprod2/` is derived from the public
+MTNet EDI archive (Jones, 1993; https://www.mtnet.info/data/coprod2/coprod2.html)
+and is redistributed for reproducible benchmarking with full attribution to
+Alan G. Jones and MTNet.
+
+All source code in this repository is licensed under LGPL-3.0-or-later
+(see `LICENSE` and `COPYING`).

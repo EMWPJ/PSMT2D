@@ -13,7 +13,7 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
   - `include/psmt2d/solver_session.hpp`: `SolverSession` state and quadrature-cache structures.
   - `src/mesh_and_material.cpp`: In-memory & SIGQ2/SACC2 material loading, mixed $P_2/P_4$ DOF numbering, master-slave edge constraints, CSR assembly patterns, and element matrices.
   - `src/forward_solve.cpp`: TE/TM sparse assembly, parallel per-frequency direct solves, and station response extraction.
-  - `src/adjoint_tangent.cpp`: Lazy 1 GB forward-field quadrature cache, earth-only discrete adjoint ($J^\top v$), and frequency-selected JVP ($J v$).
+  - `src/adjoint_tangent.cpp`: On-demand forward field buffers, earth-only discrete adjoint ($J^\top v$), and frequency-selected JVP ($J v$).
   - `src/c_api.cpp`: Thin `extern "C"` bridge delegating to `SolverSession`.
 - `inv2d/`: C++14 inversion library and CLI (`inv2d`, `inv2d_synth`, `inv2d_imprint`, `inv2d_unit_tests`, `inv2d_regularization_unit`) implementing Powell-Sabin $C^1$ interpolation and global/survey regularization, exact multilevel prolongation/restriction, automatic $\lambda_0$ scaling, and nested MG/Opt Gauss-Newton-CG optimization.
   - `src/nested_mgopt_invert.cpp`: Three-stage FMG-Nested-MG/Opt driver (Stage 1 coarse FMG warm start with 1-DOF background alignment and Rayleigh $\lambda_0$ calibration, Stage 2 fine-grid verification and $\tau_c$-corrected V-cycles with direct Stage 2→3 fine-session reuse, Stage 3 fine-grid GNCG finish, plus optional feasible minimum-structure KKT polishing disabled by default).
@@ -27,7 +27,7 @@ English | [简体中文](README_CN.md) | [Reproducibility Manifest](REPRODUCIBIL
 ## Dependencies & Platform Support
 
 - **Operating System & CPU**: POSIX Linux, macOS (`arm64` Apple Silicon or `x86_64`), or Windows WSL2 (native Windows MSVC is unsupported and rejected by CMake). On Apple Silicon macOS, native `arm64` builds using SuiteSparse UMFPACK or MUMPS run without Rosetta 2.
-- **Memory**: $\ge 4\,\mathrm{GiB}$ RAM for $\le 20$ frequencies ($1.4\text{--}3.1\,\mathrm{GiB}$ peak RSS on M1/M4/M5); $\ge 8\,\mathrm{GiB}$ recommended for broadband $\ge 25$-frequency profiles ($3.6\text{--}6.3\,\mathrm{GiB}$ peak RSS at 8–12 threads on COPROD2/M2).
+- **Memory**: $\ge 4\,\mathrm{GiB}$ RAM for $\le 20$ frequencies ($1.4\text{--}3.1\,\mathrm{GiB}$ peak RSS on M1/M4/M5); $\ge 16\,\mathrm{GB}$ recommended for broadband $\ge 25$-frequency, $\ge 8{,}000$-vertex field profiles ($3.6\text{--}6.3\,\mathrm{GiB}$ peak RSS at 8–12 threads on COPROD2/M2).
 - **C++14 compiler**: GCC >= 7, Clang >= 10, or AppleClang.
 - **CMake**: >= 3.20.
 - **Eigen**: Header-only Eigen >= 3.4 (tested with **Eigen 5.0.1** on workstation and **3.4.0** in Linux CI, MPL-2.0).
@@ -79,7 +79,7 @@ mv examples/m1_commemi2d1/out examples/m1_commemi2d1/out_t1
 python3 scripts/check_run.py m1_commemi2d1
 ```
 
-Available default cases (`examples/run_case.sh` runs `Auto-L0` adaptive `AMR-MG/Opt` with separable anisotropic Huber-TV regularization; `python3 scripts/check_run.py <case>` verifies locked default outputs):
+Available default cases (`examples/run_case.sh` invokes `examples/<case>/run.ctl` with `mesh auto` automatic $L_0$ meshing, Rivara AMR, and separable pseudo-Huber TV regularization; `python3 scripts/check_run.py <case>` verifies outputs; archived validation metrics from ESM Tables S4/S12 are listed below):
 
 | Case | Description | Adaptive Earth Verts | Expected Final RMS | Expected $\Phi_m$ | 1T / 12T Wall (s) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
@@ -142,12 +142,11 @@ To invert your own 2D MT profile, prepare three plain-ASCII files (see any direc
    1.000000e+01 s0 0 0 -4.000000e+03 0 0 PHSXY 4.436912e+01 2.900000e+00
    ```
 
-3. **Control file (`run.ctl`)**:
+3. **Control file (`run.ctl`)** (default automatic $L_0$ mode uses `mesh auto`; for fixed user meshes, replace `mesh auto` with `mesh fine.mesh` and `coarse_mesh coarse.mesh`):
 
    ```text
    data obs.dat
-   mesh fine.mesh
-   coarse_mesh coarse.mesh
+   mesh auto
    output out
    forward_discretization hp3
    nested_mgopt 1
@@ -156,7 +155,7 @@ To invert your own 2D MT profile, prepare three plain-ASCII files (see any direc
    algorithm gncg       # nested_mgopt 1 executes matrix-free GNCG ('lbfgs' accepted as backward-compatible alias; key may also be omitted)
    lambda0 auto
    rms_target 1.0
-   max_iter 20          # optional: increase (e.g., 100) for noisy field profiles
+   max_iter 35          # optional: default 35 under nested_mgopt 1 (200 in single-grid mode); increase (e.g., 60-100) for noisy field profiles
    # regularization_domain survey  # optional: restrict smallness penalty to survey footprint (default: global)
    # huber_delta 1.5    # optional: enable Huber IRLS (iteration.txt/mgopt_state.json log RMS_eff; rms.txt logs L2 RMS)
    # lambda_min 1e-5    # optional: regularization cooling floor (raise for smoother noisy models)
@@ -164,7 +163,7 @@ To invert your own 2D MT profile, prepare three plain-ASCII files (see any direc
    # reference prior.mesh  # optional: explicit reference mesh matching fine.mesh vertices
    ```
 
-Then execute (note `inv2d` automatically locates `libpsmt2d_fwd` relative to the executable if `INV2D_MT2D_LIB` is unset):
+Then execute from the case directory (note `inv2d` resolves relative paths against the current working directory and automatically locates `libpsmt2d_fwd` relative to the executable if `INV2D_MT2D_LIB` is unset):
 
 ```bash
 # Use libpsmt2d_fwd.so on Linux or libpsmt2d_fwd.dylib on macOS
@@ -233,6 +232,6 @@ See [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md) for full checksum
 
 ## C ABI, Concurrency & License
 
-- **C ABI**: `psmt2d_fwd` exports 14 `mt2d_*` symbols (`psmt2d_fwd/include/psmt2d/psmt2d_c_api.h`) with exception-safe top-level status guards (including cross-thread `std::exception_ptr` capture in frequency-parallel workers) over a single persistent process-wide solver context (loaded by `inv2d` via POSIX `dlopen` on Linux/macOS; non-reentrant across concurrent inversions in one process, and separate processes should use distinct `MT2D_OUT_DIR` directories).
+- **C ABI**: `psmt2d_fwd` exports 17 `mt2d_*` symbols (`psmt2d_fwd/include/psmt2d/psmt2d_c_api.h`) with exception-safe top-level status guards (including cross-thread `std::exception_ptr` capture in frequency-parallel workers) over a single persistent process-wide solver context (loaded by `inv2d` via POSIX `dlopen` on Linux/macOS; non-reentrant across concurrent inversions in one process, and separate processes should use distinct `MT2D_OUT_DIR` directories).
 - **License**: Copyright (c) 2026 Peijie Wang et al. GNU Lesser General Public License v3.0 or later (`LGPL-3.0-or-later`, see `LICENSE` and `COPYING`).
-- **Contact**: Liangjun Yan (`yljemlab@163.com`; corresponding author) and Peijie Wang (`wangpj@yangtzeu.edu.cn`; software maintenance), Key Laboratory of Exploration Technologies for Oil and Gas Resources (Yangtze University), Ministry of Education, Wuhan 430100, China.
+- **Contact**: Xiaobin Chen (`cxb@pku.edu.cn`; corresponding author, National Institute of Natural Hazards, Ministry of Emergency Management of China, Beijing 100085, China) and Peijie Wang (`wangpj@yangtzeu.edu.cn`; software maintenance, Key Laboratory of Exploration Technologies for Oil and Gas Resources, Yangtze University, Wuhan 430100, China).
