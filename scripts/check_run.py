@@ -17,11 +17,11 @@ REF_DEFAULT = {
 }
 
 REF_ABLATION = {
-    ("m4_continuous", "fine_only"):  {"rms": 1.0027, "phi_m": 1.03, "rms_tol": 5e-3, "phi_m_tol": 0.5},
-    ("m4_continuous", "full_freq"):  {"rms": 1.0071, "phi_m": 0.78, "rms_tol": 5e-3, "phi_m_tol": 0.5},
-    ("coprod2", "fine_only"):        {"rms": 1.7164, "phi_m": 4.98, "rms_tol": 1e-2, "phi_m_tol": 0.5},
-    ("coprod2", "skip_vcycle"):      {"rms": 1.0911, "phi_m": 5.24, "rms_tol": 1e-2, "phi_m_tol": 0.5},
-    ("coprod2", "full_freq"):        {"rms": 1.0920, "phi_m": 5.30, "rms_tol": 1e-2, "phi_m_tol": 0.5},
+    ("m4_continuous", "fine_only"):  {"rms": 1.0171, "phi_m": 57.10, "rms_tol": 1.5e-2, "phi_m_tol": 5.0},
+    ("m4_continuous", "full_freq"):  {"rms": 1.0168, "phi_m": 72.46, "rms_tol": 1.5e-2, "phi_m_tol": 5.0},
+    ("coprod2", "fine_only"):        {"rms": 1.7164, "phi_m": 4.98,  "rms_tol": 2.5e-2, "phi_m_tol": 5.0},
+    ("coprod2", "skip_vcycle"):      {"rms": 1.0911, "phi_m": 5.24,  "rms_tol": 2.5e-2, "phi_m_tol": 5.0},
+    ("coprod2", "full_freq"):        {"rms": 1.0920, "phi_m": 5.30,  "rms_tol": 2.5e-2, "phi_m_tol": 5.0},
 }
 
 

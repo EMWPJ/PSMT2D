@@ -6,7 +6,7 @@ forward_discretization hp3
 nested_mgopt 1
 adaptive 1
 model smooth
-algorithm lbfgs
+algorithm gncg
 lambda0 auto
 rms_target 1.0
 max_iter 30

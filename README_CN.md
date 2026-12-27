@@ -79,16 +79,16 @@ mv examples/m1_commemi2d1/out examples/m1_commemi2d1/out_t1
 python3 scripts/check_run.py m1_commemi2d1
 ```
 
-内置默认算例一览（`examples/run_case.sh` 调用 `examples/<case>/run.ctl` 中的 `mesh auto` 自动 $L_0$ 剖分、Rivara 自适应加密与可分离伪 Huber TV 正则化；`python3 scripts/check_run.py <case>` 自动验收默认配置；下表列出电子补充材料表 S4/S12 归档验证基准）：
+内置默认算例一览（`examples/run_case.sh` 调用 `examples/<case>/run.ctl` 中的 `mesh auto` 自动 $L_0$ 剖分、Rivara 自适应加密与可分离伪 Huber TV 正则化；`python3 scripts/check_run.py <case>` 自动验收默认配置；下表列出 v0.2.0 工作站 B `arm64` 正文表 5--7 实测指标）：
 
 | 算例 | 说明 | 自适应地下顶点数 | 预期最终 RMS | 预期 $\Phi_m$ | 1T / 12T 耗时（s） |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `m1_commemi2d1` | COMMEMI 2D-1 低阻棱柱模型 | 3,042 | 0.9984 | 0.79 | 13.18 / 2.64 |
-| `m2_threeblock` | 经典三块体模型 | 5,288 | 0.9824 | 1.10 | 45.21 / 7.18 |
-| `m3_dipping` | 倾斜低阻断层模型 | 3,256 | 0.9941 | 1.02 | 16.80 / 3.18 |
-| `m4_continuous` | 光滑连续梯度介质模型 | 3,256 | 1.0073 | 0.78 | 33.18 / 6.06 |
-| `m5_topography` | 1.2 km 山脊-河谷二维地形模型 | 2,976 | 0.9963 | 0.34 | 9.68 / 1.85 |
-| `coprod2` | COPROD2 实测剖面（萨斯喀彻温） | 8,592 | 1.0905 | 5.23 | 316.91 / 49.94 |
+| `m1_commemi2d1` | COMMEMI 2D-1 低阻棱柱模型 | 3,033 | 0.9979 | 0.79 | 17.28 / 3.25 |
+| `m2_threeblock` | 经典三块体模型 | 5,434 | 0.9917 | 1.05 | 64.23 / 9.37 |
+| `m3_dipping` | 倾斜低阻断层模型 | 3,577 | 0.9927 | 1.39 | 29.15 / 4.95 |
+| `m4_continuous` | 光滑连续梯度介质模型 | 2,131 | 1.0109 | 2.17 | 16.42 / 2.98 |
+| `m5_topography` | 1.2 km 山脊-河谷二维地形模型 | 2,992 | 0.9968 | 0.83 | 28.19 / 5.00 |
+| `coprod2` | COPROD2 实测剖面（萨斯喀彻温） | 8,520 | 1.0874 | 5.33 | 297.14 / 47.73 |
 
 绘制反演电阻率剖面：
 
@@ -174,29 +174,29 @@ PSMT2D_FREQ_THREADS=8 \
 /path/to/build/inv2d/inv2d run.ctl
 ```
 
-## 同程序消融开关（电子补充材料表 S8）
+## 同程序消融开关（正文表 6 与电子补充材料表 S8）
 
-以下可选环境变量用于复现电子补充材料表 S8（正文第 5.5 节）的同程序消融对比（默认均关闭）；校验消融结果时向 `scripts/check_run.py` 传入 `--ablation <mode>`：
+以下可选环境变量用于复现电子补充材料表 S8 的固定双网格消融对照（需同时设置 `PSMT2D_AMR_V4=0` 并指定固定网格 `.ctl` 文件以调用固定双网格路径而非 `mesh auto` AMR；正文表 6 的 v0.2.0 自动 $L_0$ 正则化消融则直接对 `run.ctl` 设置 `PSMT2D_SKIP_VCYCLE=1`、`PSMT2D_AMR_W_RES=1.0` 或 `PSMT2D_AMR_GRAD_TAU=0`）；校验表 S8 消融结果时向 `scripts/check_run.py` 传入 `--ablation <mode>`：
 
 ```bash
-# M4 纯细网格单层 GNCG（使用表 S8 同款 max_iter 30 控制文件 run_fine_only.ctl）
-PSMT2D_SKIP_COARSE=1 ./examples/run_case.sh m4_continuous --ctl run_fine_only.ctl
+# M4 纯细网格单层 GNCG（固定 fine.mesh，max_iter 30）
+PSMT2D_AMR_V4=0 PSMT2D_SKIP_COARSE=1 ./examples/run_case.sh m4_continuous --ctl run_fine_only.ctl
 python3 scripts/check_run.py m4_continuous --ablation fine_only
 
-# M4 全频点 JVP 对照（全部 20 频点）
-PSMT2D_FULL_FREQ=1 ./examples/run_case.sh m4_continuous
+# M4 全频点 JVP 对照（固定双网格，全部 20 频点）
+PSMT2D_AMR_V4=0 PSMT2D_FULL_FREQ=1 ./examples/run_case.sh m4_continuous --ctl run_fixed_ablation.ctl
 python3 scripts/check_run.py m4_continuous --ablation full_freq
 
-# COPROD2 纯细网格单层 GNCG
-PSMT2D_SKIP_COARSE=1 ./examples/run_case.sh coprod2
+# COPROD2 纯细网格单层 GNCG（固定 fine.mesh）
+PSMT2D_AMR_V4=0 PSMT2D_SKIP_COARSE=1 ./examples/run_case.sh coprod2 --ctl run_fixed_ablation.ctl
 python3 scripts/check_run.py coprod2 --ablation fine_only
 
-# COPROD2 粗网 FMG 直入细网 GNCG（跳过阶段 2 MG/Opt V 循环）
-PSMT2D_SKIP_VCYCLE=1 ./examples/run_case.sh coprod2
+# COPROD2 粗网 FMG 直入细网 GNCG（固定双网格，跳过阶段 2 MG/Opt V 循环）
+PSMT2D_AMR_V4=0 PSMT2D_SKIP_VCYCLE=1 ./examples/run_case.sh coprod2 --ctl run_fixed_ablation.ctl
 python3 scripts/check_run.py coprod2 --ablation skip_vcycle
 
-# COPROD2 全频点 JVP 对照（全部 29 频点）
-PSMT2D_FULL_FREQ=1 ./examples/run_case.sh coprod2
+# COPROD2 全频点 JVP 对照（固定双网格，全部 29 频点）
+PSMT2D_AMR_V4=0 PSMT2D_FULL_FREQ=1 ./examples/run_case.sh coprod2 --ctl run_fixed_ablation.ctl
 python3 scripts/check_run.py coprod2 --ablation full_freq
 ```
 
@@ -233,6 +233,6 @@ python3 scripts/check_run.py coprod2 --ablation full_freq
 
 ## C ABI、并发边界与许可协议
 
-- **C ABI**：`psmt2d_fwd` 导出 14 个 `mt2d_*` 符号（`psmt2d_fwd/include/psmt2d/psmt2d_c_api.h`），具备顶层异常转状态码保护（含跨频点并行工作线程的 `std::exception_ptr` 捕获与主线程重抛），作用于单进程常驻求解器上下文（`inv2d` 在 Linux/macOS 上经 POSIX `dlopen` 加载；单进程内不支持多反演实例并发重入，多进程并发运行时需分别指定独立 `MT2D_OUT_DIR`）。
-- **许可协议**：版权归王培杰等（2026）所有，采用 GNU 宽通用公共许可证第 3 版或更高版本（`LGPL-3.0-or-later`，见 `LICENSE` 与 `COPYING`）。
-- **联系方式**：严良俊（`yljemlab@163.com`，通讯作者）与王培杰（`wangpj@yangtzeu.edu.cn`，软件维护），油气资源教育部重点实验室（长江大学），武汉 430100。
+- **C ABI**：`psmt2d_fwd` 导出 17 个 `mt2d_*` 符号（`psmt2d_fwd/include/psmt2d/psmt2d_c_api.h`），具备顶层异常转状态码保护（含跨频点并行工作线程的 `std::exception_ptr` 捕获与主线程重抛），作用于单进程常驻求解器上下文（`inv2d` 在 Linux/macOS 上经 POSIX `dlopen` 加载；单进程内不支持多反演实例并发重入，多进程并发运行时需分别指定独立 `MT2D_OUT_DIR`）。
+- **许可协议**：版权归王培杰等（2026）所有，源码采用 GNU 宽通用公共许可证第 3 版或更高版本（`LGPL-3.0-or-later`，见 `LICENSE` 与 `COPYING`）；合成基准数据集采用知识共享署名 4.0 国际许可协议（`CC-BY-4.0`，见 `DATA_LICENSE_CC_BY_4.0.txt`）。
+- **联系方式**：陈小斌（`cxb@pku.edu.cn`，通讯作者，应急管理部国家自然灾害防治研究院，北京 100085）与王培杰（`wangpj@yangtzeu.edu.cn`，软件维护，油气资源教育部重点实验室（长江大学），武汉 430100）。

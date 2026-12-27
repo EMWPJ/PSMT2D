@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // See LICENSE and COPYING for full terms.
 
-// Goal-oriented C1 Powell-Sabin Adaptive Multigrid-Optimization (PSMT2D-MGOpt):
+// Goal-oriented C1 Powell-Sabin Adaptive Multigrid-Optimization (PSMT2D):
 //   - Starts from a coarse mesh or physics-driven Auto-L0 triangulation (mesh auto).
 //   - Continuous h_surf/delta_min frequency-mesh continuation across Rivara LEB levels.
 //   - Strictly-convex separable anisotropic Huber-TV regularization (grad_tau=0.20,

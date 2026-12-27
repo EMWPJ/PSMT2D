@@ -79,16 +79,16 @@ mv examples/m1_commemi2d1/out examples/m1_commemi2d1/out_t1
 python3 scripts/check_run.py m1_commemi2d1
 ```
 
-Available default cases (`examples/run_case.sh` invokes `examples/<case>/run.ctl` with `mesh auto` automatic $L_0$ meshing, Rivara AMR, and separable pseudo-Huber TV regularization; `python3 scripts/check_run.py <case>` verifies outputs; archived validation metrics from ESM Tables S4/S12 are listed below):
+Available default cases (`examples/run_case.sh` invokes `examples/<case>/run.ctl` with `mesh auto` automatic $L_0$ meshing, Rivara AMR, and separable pseudo-Huber TV regularization; `python3 scripts/check_run.py <case>` verifies outputs; v0.2.0 `arm64` Workstation B metrics from Main Tables 5--7 are listed below):
 
 | Case | Description | Adaptive Earth Verts | Expected Final RMS | Expected $\Phi_m$ | 1T / 12T Wall (s) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `m1_commemi2d1` | COMMEMI 2D-1 resistive/conductive blocks | 3,042 | 0.9984 | 0.79 | 13.18 / 2.64 |
-| `m2_threeblock` | Three-block resistivity model | 5,288 | 0.9824 | 1.10 | 45.21 / 7.18 |
-| `m3_dipping` | Dipping conductive fault | 3,256 | 0.9941 | 1.02 | 16.80 / 3.18 |
-| `m4_continuous` | Smooth continuous-gradient medium | 3,256 | 1.0073 | 0.78 | 33.18 / 6.06 |
-| `m5_topography` | 1.2 km ridge-valley 2D topography | 2,976 | 0.9963 | 0.34 | 9.68 / 1.85 |
-| `coprod2` | COPROD2 field MT dataset (Saskatchewan) | 8,592 | 1.0905 | 5.23 | 316.91 / 49.94 |
+| `m1_commemi2d1` | COMMEMI 2D-1 resistive/conductive blocks | 3,033 | 0.9979 | 0.79 | 17.28 / 3.25 |
+| `m2_threeblock` | Three-block resistivity model | 5,434 | 0.9917 | 1.05 | 64.23 / 9.37 |
+| `m3_dipping` | Dipping conductive fault | 3,577 | 0.9927 | 1.39 | 29.15 / 4.95 |
+| `m4_continuous` | Smooth continuous-gradient medium | 2,131 | 1.0109 | 2.17 | 16.42 / 2.98 |
+| `m5_topography` | 1.2 km ridge-valley 2D topography | 2,992 | 0.9968 | 0.83 | 28.19 / 5.00 |
+| `coprod2` | COPROD2 field MT dataset (Saskatchewan) | 8,520 | 1.0874 | 5.33 | 297.14 / 47.73 |
 
 To plot the recovered resistivity section:
 
@@ -173,29 +173,29 @@ PSMT2D_FREQ_THREADS=8 \
 /path/to/build/inv2d/inv2d run.ctl
 ```
 
-## Ablation Toggles (ESM Table S8)
+## Ablation Toggles (Main Table 6 & ESM Table S8)
 
-Optional environment variables for reproducing the same-code ablations in Electronic Supplementary Material (ESM) Table S8 (Section 5.5; all disabled by default). Pass `--ablation <mode>` to `scripts/check_run.py` to check ablation outputs against ESM Table S8 tolerances:
+Optional environment variables for reproducing the fixed two-grid ablations in Electronic Supplementary Material (ESM) Table S8 (pass `PSMT2D_AMR_V4=0` with the bundled fixed-mesh `.ctl` files so the legacy two-grid driver is invoked instead of `mesh auto` AMR; for v0.2.0 automatic-$L_0$ regularization ablations in Main Table 6, run `examples/<case>/run.ctl` with `PSMT2D_SKIP_VCYCLE=1`, `PSMT2D_AMR_W_RES=1.0`, or `PSMT2D_AMR_GRAD_TAU=0`). Pass `--ablation <mode>` to `scripts/check_run.py` to check ESM Table S8 ablation outputs:
 
 ```bash
-# M4 fine-only GNCG (uses run_fine_only.ctl with max_iter 30 as in ESM Table S8)
-PSMT2D_SKIP_COARSE=1 ./examples/run_case.sh m4_continuous --ctl run_fine_only.ctl
+# M4 fine-only GNCG (fixed fine.mesh, max_iter 30 as in ESM Table S8)
+PSMT2D_AMR_V4=0 PSMT2D_SKIP_COARSE=1 ./examples/run_case.sh m4_continuous --ctl run_fine_only.ctl
 python3 scripts/check_run.py m4_continuous --ablation fine_only
 
-# M4 full-frequency JVP control (all 20 frequencies)
-PSMT2D_FULL_FREQ=1 ./examples/run_case.sh m4_continuous
+# M4 full-frequency JVP control (fixed two-grid mesh, all 20 frequencies)
+PSMT2D_AMR_V4=0 PSMT2D_FULL_FREQ=1 ./examples/run_case.sh m4_continuous --ctl run_fixed_ablation.ctl
 python3 scripts/check_run.py m4_continuous --ablation full_freq
 
-# COPROD2 fine-only GNCG
-PSMT2D_SKIP_COARSE=1 ./examples/run_case.sh coprod2
+# COPROD2 fine-only GNCG (fixed fine.mesh)
+PSMT2D_AMR_V4=0 PSMT2D_SKIP_COARSE=1 ./examples/run_case.sh coprod2 --ctl run_fixed_ablation.ctl
 python3 scripts/check_run.py coprod2 --ablation fine_only
 
-# COPROD2 coarse FMG -> direct fine GNCG (skip Stage 2 MG/Opt V-cycles)
-PSMT2D_SKIP_VCYCLE=1 ./examples/run_case.sh coprod2
+# COPROD2 coarse FMG -> direct fine GNCG (fixed two-grid mesh, skip Stage 2 V-cycles)
+PSMT2D_AMR_V4=0 PSMT2D_SKIP_VCYCLE=1 ./examples/run_case.sh coprod2 --ctl run_fixed_ablation.ctl
 python3 scripts/check_run.py coprod2 --ablation skip_vcycle
 
-# COPROD2 full-frequency JVP control (all 29 frequencies)
-PSMT2D_FULL_FREQ=1 ./examples/run_case.sh coprod2
+# COPROD2 full-frequency JVP control (fixed two-grid mesh, all 29 frequencies)
+PSMT2D_AMR_V4=0 PSMT2D_FULL_FREQ=1 ./examples/run_case.sh coprod2 --ctl run_fixed_ablation.ctl
 python3 scripts/check_run.py coprod2 --ablation full_freq
 ```
 
@@ -233,5 +233,5 @@ See [REPRODUCIBILITY_MANIFEST.md](REPRODUCIBILITY_MANIFEST.md) for full checksum
 ## C ABI, Concurrency & License
 
 - **C ABI**: `psmt2d_fwd` exports 17 `mt2d_*` symbols (`psmt2d_fwd/include/psmt2d/psmt2d_c_api.h`) with exception-safe top-level status guards (including cross-thread `std::exception_ptr` capture in frequency-parallel workers) over a single persistent process-wide solver context (loaded by `inv2d` via POSIX `dlopen` on Linux/macOS; non-reentrant across concurrent inversions in one process, and separate processes should use distinct `MT2D_OUT_DIR` directories).
-- **License**: Copyright (c) 2026 Peijie Wang et al. GNU Lesser General Public License v3.0 or later (`LGPL-3.0-or-later`, see `LICENSE` and `COPYING`).
+- **License**: Copyright (c) 2026 Peijie Wang et al. Source code under GNU Lesser General Public License v3.0 or later (`LGPL-3.0-or-later`, see `LICENSE` and `COPYING`); synthetic benchmark datasets under Creative Commons Attribution 4.0 International (`CC-BY-4.0`, see `DATA_LICENSE_CC_BY_4.0.txt`).
 - **Contact**: Xiaobin Chen (`cxb@pku.edu.cn`; corresponding author, National Institute of Natural Hazards, Ministry of Emergency Management of China, Beijing 100085, China) and Peijie Wang (`wangpj@yangtzeu.edu.cn`; software maintenance, Key Laboratory of Exploration Technologies for Oil and Gas Resources, Yangtze University, Wuhan 430100, China).
